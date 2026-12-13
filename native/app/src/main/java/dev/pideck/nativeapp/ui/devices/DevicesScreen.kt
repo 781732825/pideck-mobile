@@ -312,7 +312,7 @@ private fun AddDeviceDialog(
                     value = link,
                     onValueChange = { link = it },
                     label = { Text("地址") },
-                    placeholder = { Text("http://10.10.0.172:8765/?token=…") },
+                    placeholder = { Text("https://pideck.example.com/?token=…") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )

@@ -16,6 +16,13 @@ class PairingLinkTest {
     }
 
     @Test
+    fun `https 地址不补 8765 端口`() {
+        val parsed = PairingLink.parse("https://pideck.kun.pp.ua/?token=xxxxx")
+        assertEquals("https://pideck.kun.pp.ua", parsed?.baseUrl)
+        assertEquals("xxxxx", parsed?.token)
+    }
+
+    @Test
     fun `hash 路由上的令牌也要认`() {
         val parsed = PairingLink.parse("http://10.10.0.172:8080/#/?token=xyz")
         assertEquals("http://10.10.0.172:8080", parsed?.baseUrl)
@@ -30,10 +37,38 @@ class PairingLinkTest {
     }
 
     @Test
-    fun `裸地址补默认端口`() {
+    fun `https 显式端口要保留`() {
+        val parsed = PairingLink.parse("https://pideck.kun.pp.ua:8443/?token=t0k")
+        assertEquals("https://pideck.kun.pp.ua:8443", parsed?.baseUrl)
+        assertEquals("t0k", parsed?.token)
+    }
+
+    @Test
+    fun `URL 里的路径要保留`() {
+        val parsed = PairingLink.parse("https://pideck.kun.pp.ua/pideck/?token=t0k")
+        assertEquals("https://pideck.kun.pp.ua/pideck", parsed?.baseUrl)
+        assertEquals("t0k", parsed?.token)
+    }
+
+    @Test
+    fun `裸地址不补端口`() {
         val parsed = PairingLink.parse("192.168.1.7")
-        assertEquals("http://192.168.1.7:8765", parsed?.baseUrl)
+        assertEquals("http://192.168.1.7", parsed?.baseUrl)
         assertNull(parsed?.token)
+    }
+
+    @Test
+    fun `http 显式 80 端口要保留`() {
+        val parsed = PairingLink.parse("http://pideck.example.com:80/?token=t0k")
+        assertEquals("http://pideck.example.com:80", parsed?.baseUrl)
+        assertEquals("t0k", parsed?.token)
+    }
+
+    @Test
+    fun `https 显式 443 端口要保留`() {
+        val parsed = PairingLink.parse("https://pideck.example.com:443/?token=t0k")
+        assertEquals("https://pideck.example.com:443", parsed?.baseUrl)
+        assertEquals("t0k", parsed?.token)
     }
 
     @Test

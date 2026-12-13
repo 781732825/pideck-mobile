@@ -52,10 +52,10 @@ class DevicesViewModel @Inject constructor(
             try {
                 val parsed = PairingLink.parse(link) ?: throw PideckException(
                     if (PairingLink.looksLikeToken(link)) {
-                        "这串看着是令牌，不是地址。地址填 http://<电脑IP>:8765（比如 http://10.10.0.172:8765），令牌粘到下面那格。"
+                        "这串看着是令牌，不是地址。地址填完整 URL（比如 http://10.10.0.172:8765），令牌粘到下面那格。"
                     } else {
-                        "这个地址看不懂。要的是 http://<电脑IP>:8765/?token=<令牌> 这一整条" +
-                            "（桌面端「设置 → 连接面板」里可以直接复制，含 ?token= 那段）。"
+                        "这个地址看不懂。要的是 http(s)://<地址>[:端口]/?token=<令牌> 这一整条" +
+                            "（填了端口就按端口连，没填就按协议默认端口；桌面端「设置 → 连接面板」里可以直接复制）。"
                     },
                 )
                 val effectiveToken = PairingLink.mergeToken(token, parsed.token)

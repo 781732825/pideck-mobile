@@ -11,11 +11,12 @@ import java.net.URI
  * 3. `pideck://pair?host=10.10.0.172&port=8765&token=xxxx`（二维码用的深链）
  * 4. 手输 `10.10.0.172:8765` + 令牌分开填
  *
- * 统一归一成 `scheme://host[:port]` + token，端口缺省 8765。
+ * 统一归一成 `scheme://host[:port]` + token：填了端口就保留，没填就不补
+ * （由协议走默认端口：http 80 / https 443）。
  */
 object PairingLink {
 
-    private const val DEFAULT_PORT = 8765
+    private const val DEEP_LINK_DEFAULT_PORT = 8765
 
     data class Parsed(
         val baseUrl: String,
@@ -27,30 +28,35 @@ object PairingLink {
         val text = raw.trim().removeSurrounding("\"")
         if (text.isEmpty()) return null
 
-        // 深链形态
+        // 深链形态（二维码约定，端口缺省 8765，与手填 URL 的规则无关）
         if (text.startsWith("pideck://", ignoreCase = true)) {
             val uri = attempt { URI(text) }.getOrNull() ?: return null
             val params = queryParams(uri.rawQuery)
             val host = params["host"] ?: return null
-            val port = params["port"]?.toIntOrNull() ?: DEFAULT_PORT
+            val port = params["port"]?.toIntOrNull() ?: DEEP_LINK_DEFAULT_PORT
             return Parsed(baseUrl = buildBaseUrl("http", host, port), token = params["token"], label = params["name"])
         }
 
-        // 带 scheme 的 URL
+        // 带 scheme 的 URL：scheme、端口、路径都照填写内容，没填的端口不补
         if (text.contains("://")) {
             val uri = attempt { URI(text) }.getOrNull() ?: return null
-            val host = uri.host ?: return null
-            val port = if (uri.port > 0) uri.port else DEFAULT_PORT
-            val scheme = uri.scheme?.lowercase() ?: "http"
-            return Parsed(buildBaseUrl(scheme, host, port), tokenFrom(uri), null)
+            return parsedFromUri(uri)
         }
 
-        // 裸 host[:port]，可能尾巴上带 /?token= 或 ?token=
-        val (hostPart, queryPart) = text.splitFirst('?')
-        val cleaned = hostPart.trimEnd('/').removeSuffix("/")
-        val host = cleaned.substringBefore(':').ifBlank { return null }
-        val port = cleaned.substringAfter(':', "").toIntOrNull() ?: DEFAULT_PORT
-        return Parsed(buildBaseUrl("http", host, port), queryParams(queryPart)["token"], null)
+        // 裸 host[:port][/路径]，按 http 解析；没填端口就不补（走 http 默认 80）
+        val uri = attempt { URI("http://$text") }.getOrNull() ?: return null
+        return parsedFromUri(uri)
+    }
+
+    private fun parsedFromUri(uri: URI): Parsed? {
+        val host = uri.host ?: return null
+        val scheme = uri.scheme?.lowercase() ?: "http"
+        val baseUrl = buildString {
+            append(scheme).append("://").append(host)
+            if (uri.port > 0) append(':').append(uri.port)
+            append(uri.rawPath.orEmpty().trimEnd('/'))
+        }
+        return Parsed(baseUrl = baseUrl, token = tokenFrom(uri), label = null)
     }
 
     /** 令牌可以单独填，也可以从链接里带出来；两边都有时以单独填的为准。 */
@@ -71,15 +77,9 @@ object PairingLink {
     fun mergeToken(explicit: String?, fromLink: String?): String? =
         explicit?.trim()?.takeIf { it.isNotEmpty() } ?: fromLink
 
-    private fun buildBaseUrl(scheme: String, host: String, port: Int): String {
-        val defaultPort = (scheme == "http" && port == 80) || (scheme == "https" && port == 443)
-        return if (defaultPort) "$scheme://$host" else "$scheme://$host:$port"
-    }
-
-    private fun String.splitFirst(separator: Char): Pair<String, String> {
-        val index = indexOf(separator)
-        return if (index < 0) this to "" else substring(0, index) to substring(index + 1)
-    }
+    /** 只用于深链：深链自带有端口约定，手填 URL 不走这里。 */
+    private fun buildBaseUrl(scheme: String, host: String, port: Int): String =
+        "$scheme://$host:$port"
 
     /**
      * 令牌可能落在两处：正常的 `?token=`，或者 hash 路由里的 `#/?token=`
