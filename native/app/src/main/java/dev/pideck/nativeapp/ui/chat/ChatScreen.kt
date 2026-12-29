@@ -692,36 +692,7 @@ fun ChatScreen(
                         .weight(1f, fill = false)
                         .verticalScroll(rememberScrollState()),
                 ) {
-                // 计划模式固定操作栏：执行/退出固定在 bottomBar 顶部，不随提示区滚动；
-                // 与 Composer 内的提示二选一，避免重复占高。
-                if (viewModel.composerMode == ComposerMode.Plan) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(MaterialTheme.colorScheme.surface)
-                            .padding(horizontal = 12.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            if (viewModel.planReady) "计划已生成，确认后执行" else "计划模式：只读分析，先出计划再执行",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (viewModel.planReady) {
-                            TextButton(onClick = {
-                                val text = draft
-                                draft = ""
-                                ChatDrafts.clear(deviceId, viewModel.sessionId)
-                                viewModel.leavePlanMode()
-                                submitText(text.ifBlank { "按上面的计划开始执行。" }, viewModel.effectiveBusyMode)
-                            }) { Text("执行计划") }
-                        }
-                        TextButton(onClick = { viewModel.leavePlanMode() }) { Text("退出计划") }
-                    }
-                }
-                // agent 正在等回答时，卡片常驻在输入条上方（滚到历史里也不会错过）；
-                // 点开进入可滚动 ModalBottomSheet，题干/选项可滚、批准/拒绝按钮固定可见。
+                // 提问卡、排队提示、统计行都在这段可滚区里。
                 viewModel.pendingAsk?.let { request ->
                     Surface(
                         shape = RoundedCornerShape(12.dp),
@@ -777,6 +748,33 @@ fun ChatScreen(
                 }
                 TurnStatsLine(stats = viewModel.turnStats, streaming = viewModel.streaming)
                 }
+                // 计划模式固定操作栏：执行/退出始终固定在底部，不随提示区滚动，也不被键盘挤出。
+                if (viewModel.composerMode == ComposerMode.Plan) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.surface)
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            if (viewModel.planReady) "计划已生成，确认后执行" else "计划模式：只读分析，先出计划再执行",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (viewModel.planReady) {
+                            TextButton(onClick = {
+                                val text = draft
+                                draft = ""
+                                ChatDrafts.clear(deviceId, viewModel.sessionId)
+                                viewModel.leavePlanMode()
+                                submitText(text.ifBlank { "按上面的计划开始执行。" }, viewModel.effectiveBusyMode)
+                            }) { Text("执行计划") }
+                        }
+                        TextButton(onClick = { viewModel.leavePlanMode() }) { Text("退出计划") }
+                    }
+                }
                 Composer(
                     value = draft,
                     onValueChange = { text ->
@@ -794,14 +792,6 @@ fun ChatScreen(
                     onBusyModeChange = { viewModel.rememberBusySendMode(it) },
                     mode = viewModel.composerMode,
                     onModeChange = { viewModel.chooseComposerMode(it) },
-                    planReady = viewModel.planReady,
-                    onExecutePlan = {
-                        val text = draft
-                        draft = ""
-                        ChatDrafts.clear(deviceId, viewModel.sessionId)
-                        viewModel.leavePlanMode()
-                        submitText(text.ifBlank { "按上面的计划开始执行。" }, viewModel.effectiveBusyMode)
-                    },
                     onSend = { mode ->
                     val text = draft
                     draft = ""
@@ -1925,8 +1915,6 @@ private fun Composer(
     onDismissPromptError: () -> Unit = {},
     mode: ComposerMode = ComposerMode.Normal,
     onModeChange: (ComposerMode) -> Unit = {},
-    planReady: Boolean = false,
-    onExecutePlan: () -> Unit = {},
 ) {
     // 输入区不需要一个「底板」：之前是 Surface + tonalElevation，会在底部铺出一条
     // 顶边笔直的浅色方块，跟圆角输入卡片放一起很割裂。改成向上渐隐的遮罩，
