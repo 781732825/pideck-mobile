@@ -170,14 +170,18 @@ class ChatViewModel @Inject constructor(
         pauseJob?.cancel()
         pauseJob = viewModelScope.launch {
             delay(BACKGROUND_PAUSE_MS)
-            if (backgroundAt == 0L || !sending) return@launch
-            streamPaused = true
+            if (backgroundAt == 0L) return@launch
+            // 切后台 30 秒后统一停掉 UI 侧的 SSE 与 5 秒轮询，交给 LiveSyncService 接管：
+            // 之前只在 sending 时停，导致「没在发消息但切到后台」时 UI 侧长连接和轮询
+            // 一直挂着，与后台服务重复工作、白耗电，也更容易被系统限后台。
+            if (sending) {
+                streamPaused = true
+                sending = false
+            }
             watchJob?.cancel()
             watchJob = null
             sendJob?.cancel()
             sendJob = null
-            sending = false
-            // 退后台没人看提问卡，5 秒一次的 /api/state 只是白耗电、白打宿主。
             statePollJob?.cancel()
             statePollJob = null
         }
@@ -196,6 +200,10 @@ class ChatViewModel @Inject constructor(
         val cached = device?.id?.let { StateCache.get(it) }
         val cachedTitle = cached?.sessions?.firstOrNull { it.id == sessionId }?.title
         if (cachedTitle != null) title = cachedTitle
+        // 先把服务写下的 pendingUiRequests 渲染出来，不等 5 秒后的 /api/state 轮询。
+        val cachedAsk = cached?.pendingUiRequests?.firstOrNull { it.sessionId == sessionId }
+        if (cachedAsk?.requestId != pendingAsk?.requestId) askError = null
+        pendingAsk = cachedAsk
         val paused = streamPaused
         streamPaused = false
         if (paused) {

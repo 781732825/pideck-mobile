@@ -125,6 +125,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -137,7 +138,8 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -304,11 +306,13 @@ fun ChatScreen(
             val info = listState.layoutInfo
             val first = info.visibleItemsInfo.firstOrNull()
             first != null && first.key == "load-older" && first.offset >= -40 &&
-                !listState.isScrollInProgress && viewModel.hasOlder && !viewModel.loadingOlder
+                !listState.isScrollInProgress && viewModel.hasOlder && !viewModel.loadingOlder &&
+                viewModel.items.size < viewModel.historyWindowCap
         }.distinctUntilChanged().collect { atTopReady ->
             if (atTopReady) {
                 kotlinx.coroutines.delay(180)
-                if (!listState.isScrollInProgress && viewModel.hasOlder && !viewModel.loadingOlder) {
+                if (!listState.isScrollInProgress && viewModel.hasOlder && !viewModel.loadingOlder &&
+                    viewModel.items.size < viewModel.historyWindowCap) {
                     val anchor = listState.layoutInfo.visibleItemsInfo
                         .firstOrNull { it.key != "load-older" }
                         ?.let { it.key.toString() to it.offset }
@@ -328,8 +332,20 @@ fun ChatScreen(
         if (delta != 0) listState.animateScrollBy(delta.toFloat())
     }
 
-    LifecycleEventEffect(Lifecycle.Event.ON_START) { viewModel.onAppForeground() }
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.onAppBackground() }
+    // 切回前台时若整个 App 都是从后台回来的（ON_START 会先于 ON_RESUME），
+    // 等 ON_RESUME 再读服务写下的轻量缓存，避免读到上一帧的旧状态。
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> viewModel.onAppForeground()
+                Lifecycle.Event.ON_STOP -> viewModel.onAppBackground()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     // 模型表要提前拉：思考档位是从模型的 thinkingLevels 推出来的，
     // 以前只在点开模型选择时才拉，于是「思考」按钮要点一下模型才冒出来。
@@ -665,11 +681,18 @@ fun ChatScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 360.dp)
-                    .verticalScroll(rememberScrollState())
                     .imePadding()
                     .navigationBarsPadding(),
             ) {
-                // 计划模式固定操作栏：即使 input 区很高、bottomBar 滚动，执行/退出也始终可见，
+                // 仅中间可变的提示/提问区滚动；计划操作栏与输入框固定在底部，
+                // 键盘弹起或内容较多时「执行计划 / 退出计划」也不会被挤出屏幕。
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                // 计划模式固定操作栏：执行/退出固定在 bottomBar 顶部，不随提示区滚动；
                 // 与 Composer 内的提示二选一，避免重复占高。
                 if (viewModel.composerMode == ComposerMode.Plan) {
                     Row(
@@ -753,6 +776,7 @@ fun ChatScreen(
                     )
                 }
                 TurnStatsLine(stats = viewModel.turnStats, streaming = viewModel.streaming)
+                }
                 Composer(
                     value = draft,
                     onValueChange = { text ->

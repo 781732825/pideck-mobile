@@ -73,6 +73,8 @@ class LiveSyncService : Service() {
     private var job: Job? = null
     private var networkCallback: NetworkCallback? = null
     private var reconnectWake: (() -> Unit)? = null
+    /** 本轮至少有一台设备拿到有效 /api/state 或 SSE 连接（决定诊断与退避）。 */
+    private var healthyRound = false
 
     override fun onCreate() {
         super.onCreate()
@@ -93,7 +95,10 @@ class LiveSyncService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (job == null) job = scope.launch { syncLoop() }
-        return START_STICKY
+        // START_STICKY 在进程被系统回收后会把 null intent 重放进来；此时若应用不在前台，
+        // Android 12+ 禁止从后台起前台服务，START_STICKY 的重启会直接失败。用 START_NOT_STICKY，
+        // 由 PiDeckApp 的前台可见入口负责拉起，避免无谓的重启失败与崩溃计数。
+        return START_NOT_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -102,6 +107,8 @@ class LiveSyncService : Service() {
     override fun onTimeout(startId: Int, fgsType: Int) {
         SyncPrefs.markDegraded("系统前台服务 6 小时/24 小时上限已到，已降级为省电通知模式")
         SyncPrefs.applyMode(SyncMode.ECO)
+        // 降级属用户可见的后台状态变化：让仍在前台的聊天页把待回答提问卡刷新出来。
+        SyncPrefs.markEvent()
         stopSelf()
         super.onTimeout(startId, fgsType)
     }
@@ -159,6 +166,7 @@ class LiveSyncService : Service() {
                 var active = 0
                 var pollFailed = false
                 var streamConnected = false
+                healthyRound = false
                 val initialRunning = wasRunning.toMap()
                 var watchJobs: List<Job> = emptyList()
 
@@ -170,6 +178,7 @@ class LiveSyncService : Service() {
                         withTimeout(8_000) { api.state(device, token, etags[device.id]) }
                     }.getOrNull()
                     if (stateFetch is StateFetch.Fresh) {
+                        healthyRound = true
                         etags[device.id] = stateFetch.etag
                         pendingByDevice[device.id] = stateFetch.state.pendingUiRequests
                         lastStateByDevice[device.id] = stateFetch.state
@@ -243,6 +252,7 @@ class LiveSyncService : Service() {
                 }
 
                 // 提问卡通知统一在这里发一次（LIVE / ECO 共用，避免重复推送）。
+                // 通知开关由 Prefs.notifyDone 统一控制；常驻同步通知是前台服务必需，不受它影响。
                 if (!RunWatcher.appVisible && Prefs.notifyDone) {
                     for ((deviceId, asks) in pendingByDevice) {
                         for (ask in asks) {
@@ -274,7 +284,7 @@ class LiveSyncService : Service() {
                                 val waitingForAnswer = sessionId in pendingSessions
                                 val turnFailed = lastStateByDevice[device.id]?.sessions
                                     ?.firstOrNull { it.id == sessionId }?.status == "error"
-                                if (!waitingForAnswer) {
+                                if (!waitingForAnswer && !RunWatcher.appVisible && Prefs.notifyDone) {
                                     attempt {
                                         Notifications.finished(
                                             this,
@@ -349,7 +359,7 @@ class LiveSyncService : Service() {
                     SyncPrefs.sseConnected.value = false
                 }
 
-                if (!pollFailed) {
+                if (!pollFailed && healthyRound) {
                     failures = 0
                     backoff = 1_000L
                     SyncPrefs.reconnecting.value = false
@@ -364,7 +374,7 @@ class LiveSyncService : Service() {
                 }
 
                 idlePolls = when {
-                    pollFailed -> idlePolls
+                    pollFailed || !healthyRound -> idlePolls
                     active == 0 && runningCount == 0 -> idlePolls + 1
                     else -> 0
                 }
@@ -419,12 +429,6 @@ class LiveSyncService : Service() {
     private fun descriptor(mode: SyncMode, running: Int): String = when (mode) {
         SyncMode.LIVE -> if (running > 0) "实时同步中 · $running 个会话在跑" else "实时同步中 · 等待任务"
         SyncMode.ECO -> if (running > 0) "$running 个会话在等回复" else "正在等回复"
-    }
-
-    /** 会话标题兜底：拿不到 `/api/state` 时用（正常路径上标题已经随 state 一起拿到了）。 */
-    private suspend fun titleOf(device: Device, token: String?, sessionId: String): String? {
-        val state = PideckJson.decodeFromString(PideckState.serializer(), api.rawGet(device, token, "/api/state"))
-        return state.sessions.firstOrNull { it.id == sessionId }?.title
     }
 
     private companion object {

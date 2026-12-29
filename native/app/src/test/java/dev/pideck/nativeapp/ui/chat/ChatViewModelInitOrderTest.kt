@@ -24,7 +24,10 @@ class ChatViewModelInitOrderTest {
         val initAt = source.indexOf("\n    init {")
         assertTrue("找不到 init 块", initAt > 0)
         // init 里只允许给「声明在 init 之前」的 state 赋值；目前只有这一个入口函数
-        assertTrue("restoreBusySendMode() 应该还在 init 里", source.contains("init {\n        restoreBusySendMode()"))
+        assertTrue(
+            "restoreBusySendMode() 应该还在 init 里",
+            source.contains("init {" + System.lineSeparator() + "        restoreBusySendMode()"),
+        )
         val declared = listOf(
             "var busySendMode by",
             "var queuedPrompts by",

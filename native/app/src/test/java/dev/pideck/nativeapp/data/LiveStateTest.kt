@@ -36,9 +36,15 @@ class LiveStateTest {
             .header("authorization", "Bearer $token")
             .get()
             .build()
-        val body = client.newCall(request).execute().use { response ->
-            assertTrue("HTTP ${response.code}", response.isSuccessful)
-            response.body!!.string()
+        val body = try {
+            client.newCall(request).execute().use { response ->
+                assertTrue("HTTP ${response.code}", response.isSuccessful)
+                response.body!!.string()
+            }
+        } catch (e: java.io.IOException) {
+            // 本机装了桌面端但此刻没开 / 不在同一局域网：这是环境依赖，不是客户端解析回归。
+            assumeTrue("本机桌面端 $base 不可达，跳过实时解码测试", false)
+            return
         }
 
         val state = PideckJson.decodeFromString(PideckState.serializer(), body)

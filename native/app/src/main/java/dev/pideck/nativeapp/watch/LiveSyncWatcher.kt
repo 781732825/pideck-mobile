@@ -64,6 +64,8 @@ object LiveSyncWatcher {
 
     /** 降级到 12s 轮询看护（实时 Service 内部直接切到 ECO，不必重启服务）。 */
     fun startEco(context: Context) {
+        SyncPrefs.sseConnected.value = false
+        SyncPrefs.reconnecting.value = false
         startService(context, LiveSyncService::class.java)
     }
 
