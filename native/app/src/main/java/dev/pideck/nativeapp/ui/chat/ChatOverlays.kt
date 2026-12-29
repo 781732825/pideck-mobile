@@ -3,6 +3,7 @@ package dev.pideck.nativeapp.ui.chat
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import dev.pideck.nativeapp.data.ImagePrep
@@ -84,6 +85,10 @@ internal fun ChatOverlayHost(
                 onDismissError = viewModel::dismissAskError,
             )
         }
+    }
+    // 提问卡换题或消失时收起弹窗，避免新题来了却还停在旧 Sheet（或空 Sheet）。
+    LaunchedEffect(viewModel.pendingAsk?.requestId) {
+        if (viewModel.pendingAsk == null) overlays.askSheet = false
     }
     if (overlays.prompts) {
         ComposerPanelSheet(
