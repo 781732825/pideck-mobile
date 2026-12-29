@@ -71,6 +71,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -297,6 +298,7 @@ fun ChatScreen(
     }
 
     // 滚到顶自动加载更早的一页（与顶部按钮并存，防重复触发）
+    var scrollAnchor by remember { mutableStateOf<Pair<String, Int>?>(null) }
     LaunchedEffect(listState) {
         snapshotFlow {
             val info = listState.layoutInfo
@@ -307,10 +309,23 @@ fun ChatScreen(
             if (atTopReady) {
                 kotlinx.coroutines.delay(180)
                 if (!listState.isScrollInProgress && viewModel.hasOlder && !viewModel.loadingOlder) {
+                    val anchor = listState.layoutInfo.visibleItemsInfo
+                        .firstOrNull { it.key != "load-older" }
+                        ?.let { it.key.toString() to it.offset }
+                    scrollAnchor = anchor
                     viewModel.loadOlder()
                 }
             }
         }
+    }
+    LaunchedEffect(viewModel.items) {
+        val anchor = scrollAnchor ?: return@LaunchedEffect
+        scrollAnchor = null
+        withFrameNanos { }
+        val info = listState.layoutInfo
+        val target = info.visibleItemsInfo.firstOrNull { it.key == anchor.first }
+        val delta = if (target != null) target.offset - anchor.second else 0
+        if (delta != 0) listState.animateScrollBy(delta.toFloat())
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_START) { viewModel.onAppForeground() }
@@ -862,7 +877,12 @@ fun ChatScreen(
                                 if (viewModel.loadingOlder) {
                                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                                 } else {
-                                    TextButton(onClick = { viewModel.loadOlder() }) { Text("加载更早的消息") }
+                                    TextButton(onClick = {
+                                        scrollAnchor = listState.layoutInfo.visibleItemsInfo
+                                            .firstOrNull { it.key != "load-older" }
+                                            ?.let { it.key.toString() to it.offset }
+                                        viewModel.loadOlder()
+                                    }) { Text("加载更早的消息") }
                                 }
                             }
                         }

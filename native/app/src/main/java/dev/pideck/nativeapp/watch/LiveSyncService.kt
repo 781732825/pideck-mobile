@@ -233,6 +233,29 @@ class LiveSyncService : Service() {
                                 SyncPrefs.markSync()
                             }
                         }
+                        // 后台实时同步：活跃会话也挂一条 /api/sessions/:id/stream，
+                        // 收到回复帧就记事件标记，回前台可据此做小窗口合并刷新。
+                        val sessionIds = lastStateByDevice[device.id]?.runtimes.orEmpty()
+                            .filter { it.status == "running" || it.status == "busy" }
+                            .map { it.sessionId }.distinct() +
+                            pendingByDevice[device.id].orEmpty().map { it.sessionId }.distinct()
+                        var streamFailure = false
+                        for (sessionId in sessionIds.take(3)) {
+                            var streamed = false
+                            attempt {
+                                withTimeout(20_000) {
+                                    api.sessionStream(device, token, sessionId).collect { frame ->
+                                        streamed = true
+                                        streamConnected = true
+                                        SyncPrefs.markEvent(missed = !RunWatcher.appVisible)
+                                        SyncPrefs.markSync()
+                                    }
+                                }
+                            }
+                            if (!streamed) streamFailure = true
+                        }
+                        if (streamFailure) pollFailed = true
+                        SyncPrefs.activeSessionId.value = sessionIds.firstOrNull()
                         // 实时模式的运行态统一走 /api/state 快照：找出这轮从 running 变 idle 的会话发通知。
                         if (!RunWatcher.appVisible && Prefs.notifyDone) {
                             val currentRunning = lastStateByDevice[device.id]?.runtimes.orEmpty()
