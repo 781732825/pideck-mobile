@@ -234,14 +234,11 @@ internal fun ChatOverlayHost(
             usage = viewModel.contextUsage,
             busy = viewModel.contextBusy,
             compactBusy = viewModel.compactBusy,
-            cache = viewModel.cacheStat,
-            cacheBusy = viewModel.cacheBusy,
             control = viewModel.securityControl,
             securityLevelLabel = viewModel.securityLevelLabel,
             permissionLabel = dev.pideck.nativeapp.data.PermissionPresets.labelOf(viewModel.permissionPreset),
             onRefresh = {
                 viewModel.refreshContext()
-                viewModel.refreshCacheStat()
             },
             onCompact = { prompt -> viewModel.compact(prompt) },
             onDismiss = { overlays.context = false },

@@ -14,7 +14,7 @@ import kotlinx.coroutines.launch
  * 后台同步入口 + App 前后台可见性。
  *
  * 双模式（[SyncPrefs.syncMode]）：
- * - 省电（默认）：12s 轮询 `/api/state` + `/api/sessions/runtimes`，只发通知（[RunWatchService]）。
+ * - 省电（默认）：12s 轮询 `/api/state`（带 ETag，304 不带 body），只发通知（[LiveSyncService] 的 ECO 模式）。
  * - 实时：常驻 `LiveSyncService`，维护 `/api/events` SSE 与状态摘要，回前台秒渲染。
  *
  * 前台可见时启动（Android 12+ 不允许后台启动前台服务）。实时模式 6h/24h 超时由
@@ -62,10 +62,9 @@ object LiveSyncWatcher {
         }
     }
 
-    /** 降级到 12s 轮询看护（同时停掉实时服务，避免两个 FGS 并存）。 */
+    /** 降级到 12s 轮询看护（实时 Service 内部直接切到 ECO，不必重启服务）。 */
     fun startEco(context: Context) {
-        attempt { context.stopService(Intent(context, LiveSyncService::class.java)) }
-        startService(context, RunWatchService::class.java)
+        startService(context, LiveSyncService::class.java)
     }
 
     fun start(context: Context) = ensureStarted(context)

@@ -56,7 +56,6 @@ object SyncPrefs {
     val reconnecting = MutableStateFlow(false)
     val degradedReason = MutableStateFlow<String?>(null)
     val missedEvents = MutableStateFlow(false)
-    val activeSessionId = MutableStateFlow<String?>(null)
 
     /** onTimeout / 降级时同步改掉内存镜像（DataStore 落盘在协程里做）。 */
     fun applyMode(mode: SyncMode) {

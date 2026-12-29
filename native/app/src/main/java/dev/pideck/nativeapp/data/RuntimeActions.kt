@@ -26,6 +26,9 @@ data class ContextUsage(
     val outputTokens: Long = 0,
     /** 最近一次回复的缓存命中率（宿主按 `cacheRead ÷ (input + cacheRead + cacheWrite)` 算的）。 */
     val cacheHitPercent: Double? = null,
+    /** 宿主统计的会话平均缓存命中率与参与统计的轮数；旧版宿主不返回时为 null。 */
+    val cacheHitAveragePercent: Double? = null,
+    val cacheHitSampleCount: Int? = null,
     val permissionPreset: String? = null,
     val provider: String? = null,
 ) {
@@ -37,6 +40,18 @@ data class ContextUsage(
 
     val detail: String
         get() = if (!known) "上下文窗口未知" else "${formatTokens(contextTokens)} / ${formatTokens(contextWindow)}"
+
+    /** 缓存命中率一行，完全来自 `runtime/state` 的服务端真值，不做客户端估算。 */
+    val cacheHitLine: String
+        get() {
+            val latest = cacheHitPercent?.let { "${it.toInt().coerceIn(0, 100)}%" } ?: return "—"
+            return buildString {
+                append("最近 ").append(latest)
+                cacheHitAveragePercent?.let { append(" · 平均 ").append(it.toInt().coerceIn(0, 100)).append('%') }
+                val count = cacheHitSampleCount
+                if (count != null && count > 1) append("（").append(count).append(" 轮）")
+            }
+        }
 }
 
 /**
@@ -246,6 +261,8 @@ fun parseContextUsage(root: JsonElement?): ContextUsage {
         outputTokens = long("outputTokens"),
         // 宿主把「最近一次回复」的命中率算好了放在这里（`cacheHitPercent`，没有就是 null）
         cacheHitPercent = (obj["cacheHitPercent"] as? JsonPrimitive)?.doubleOrNull,
+        cacheHitAveragePercent = (obj["cacheHitAveragePercent"] as? JsonPrimitive)?.doubleOrNull,
+        cacheHitSampleCount = (obj["cacheHitSampleCount"] as? JsonPrimitive)?.doubleOrNull?.toInt(),
         permissionPreset = str("permissionPreset"),
         provider = str("provider"),
     )

@@ -22,8 +22,6 @@ import dev.pideck.nativeapp.data.MessageImage
 import dev.pideck.nativeapp.data.PendingImage
 import dev.pideck.nativeapp.data.BusySendMode
 import dev.pideck.nativeapp.data.ChatMessage
-import dev.pideck.nativeapp.data.CacheStat
-import dev.pideck.nativeapp.data.CacheStatBuilder
 import dev.pideck.nativeapp.data.ChatPayloads
 import dev.pideck.nativeapp.data.ComposerMode
 import dev.pideck.nativeapp.data.ComposerModePayloads
@@ -521,18 +519,6 @@ class ChatViewModel @Inject constructor(
     var compactBusy by mutableStateOf(false)
         private set
 
-    /**
-     * 缓存命中率（最近一轮 + 会话平均）。
-     *
-     * 与上下文用量不同，它不需要运行时活着 —— 数据在每条 assistant 消息的 `meta.usage` 里，
-     * 翻一遍历史就能算。所以它跟着上下文弹层刷新（打开弹层时拉，不额外定时轮询）。
-     */
-    var cacheStat by mutableStateOf<CacheStat?>(null)
-        private set
-
-    var cacheBusy by mutableStateOf(false)
-        private set
-
     var permissionPreset by mutableStateOf<String?>(null)
         private set
 
@@ -733,19 +719,6 @@ class ChatViewModel @Inject constructor(
                 contextBusy = false
             }
         }
-    }
-
-    /** 当前已翻出的原始消息，用于只在已加载窗口里估算缓存命中率（不额外请求服务端）。 */
-    private var loadedMessages: List<ChatMessage> = emptyList()
-
-    /**
-     * 估算缓存命中率：只统计当前已加载窗口内的 assistant meta.usage，不再翻 10 页 × 200。
-     * 宿主分页按用户轮次截断，翻全量在复杂会话上要几十 MB / 半分钟以上，点开上下文弹层会卡死。
-     */
-    fun refreshCacheStat() {
-        val builder = CacheStatBuilder()
-        builder.addPage(loadedMessages.toList())
-        cacheStat = builder.build()
     }
 
     /**
@@ -1862,7 +1835,6 @@ class ChatViewModel @Inject constructor(
     /** fork / compact 后会话文件换了，显式重置窗口（清掉旧游标和软上限残留），再拉新一页。 */
     private fun resetHistoryWindow() {
         items = emptyList()
-        loadedMessages = emptyList()
         historyTotal = 0
         before = null
         hasOlder = false
@@ -1895,7 +1867,6 @@ class ChatViewModel @Inject constructor(
             val page = api.messagesPage(target, token, sessionId, pageSize = 1)
             if (seq != historyRefreshSeq || generation != historyWindowGeneration) return
             unavailable = page.unavailable
-            loadedMessages = loadedMessages + page.messages
             val incoming = page.messages.toTimelineItems()
             val skip = HistoryWindow.shouldSkip(
                 existing = items,
@@ -1907,7 +1878,6 @@ class ChatViewModel @Inject constructor(
             )
             if (skip) {
                 skippedRedundantRefresh += 1
-                loadedMessages = (loadedMessages + page.messages).distinctBy { it.id }.takeLast(historyWindowCap * 4)
                 historyTotal = maxOf(historyTotal, page.total)
                 before = page.nextBefore
                 hasOlder = page.nextBefore != null && items.isNotEmpty()
@@ -1956,7 +1926,6 @@ class ChatViewModel @Inject constructor(
             try {
                 val page = api.messagesPage(target, token, sessionId, pageSize = 1, before = cursor)
                 if (seq != historyRefreshSeq || generation != historyWindowGeneration) return@launch
-                loadedMessages = page.messages + loadedMessages
                 val older = page.messages.toTimelineItems()
                 val merged = HistoryWindow.prependOlder(items, older, historyWindowCap)
                 if (merged.size == items.size) {

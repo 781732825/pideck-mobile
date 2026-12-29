@@ -99,7 +99,6 @@ class LiveSyncService : Service() {
     override fun onTimeout(startId: Int, fgsType: Int) {
         SyncPrefs.markDegraded("系统前台服务 6 小时/24 小时上限已到，已降级为省电通知模式")
         SyncPrefs.applyMode(SyncMode.ECO)
-        LiveSyncWatcher.startEco(this)
         stopSelf()
         super.onTimeout(startId, fgsType)
     }
@@ -161,41 +160,24 @@ class LiveSyncService : Service() {
 
                 for (device in devices) {
                     val token = attempt { repository.tokenOf(device.id) }.getOrNull()
-                    if (mode == SyncMode.ECO) {
-                        val stateFetch = attempt {
-                            withTimeout(8_000) { api.state(device, token, etags[device.id]) }
-                        }.getOrNull()
-                        if (stateFetch is StateFetch.Fresh) {
-                            etags[device.id] = stateFetch.etag
-                            pendingByDevice[device.id] = stateFetch.state.pendingUiRequests
-                            lastStateByDevice[device.id] = stateFetch.state
-                            stateStore.put(device.id, stateFetch.state)
-                            stateFetch.state.sessions.forEach { session ->
-                                session.title.takeIf { it.isNotBlank() }?.let {
-                                    titles["${device.id}|${session.id}"] = it
-                                }
+                    // 两种模式都要拿一份 /api/state（带 ETag，没变化就是 304）：
+                    // ECO 靠它发现提问卡和完成事件；LIVE 靠它做启动对账与 ETag 保活。
+                    val stateFetch = attempt {
+                        withTimeout(8_000) { api.state(device, token, etags[device.id]) }
+                    }.getOrNull()
+                    if (stateFetch is StateFetch.Fresh) {
+                        etags[device.id] = stateFetch.etag
+                        pendingByDevice[device.id] = stateFetch.state.pendingUiRequests
+                        lastStateByDevice[device.id] = stateFetch.state
+                        stateStore.put(device.id, stateFetch.state)
+                        stateFetch.state.sessions.forEach { session ->
+                            session.title.takeIf { it.isNotBlank() }?.let {
+                                titles["${device.id}|${session.id}"] = it
                             }
-                            SyncPrefs.markSync()
                         }
+                        SyncPrefs.markSync()
                     }
                     val pending = pendingByDevice[device.id].orEmpty()
-                    val pendingSessions = pending.map { it.sessionId }.toSet()
-
-                    if (!RunWatcher.appVisible && Prefs.notifyDone) {
-                        for (ask in pending) {
-                            val askKey = "${device.id}|${ask.sessionId}|${ask.requestId}"
-                            if (!notifiedAsks.add(askKey)) continue
-                            attempt {
-                                Notifications.question(
-                                    this,
-                                    device.id,
-                                    ask.sessionId,
-                                    titles["${device.id}|${ask.sessionId}"].orEmpty(),
-                                    ask.title,
-                                )
-                            }
-                        }
-                    }
 
                     if (mode == SyncMode.LIVE) {
                         // 实时模式：订阅 /api/events，收到帧就写事件标记与轻量状态；
@@ -255,9 +237,9 @@ class LiveSyncService : Service() {
                             if (!streamed) streamFailure = true
                         }
                         if (streamFailure) pollFailed = true
-                        SyncPrefs.activeSessionId.value = sessionIds.firstOrNull()
                         // 实时模式的运行态统一走 /api/state 快照：找出这轮从 running 变 idle 的会话发通知。
                         if (!RunWatcher.appVisible && Prefs.notifyDone) {
+                            val pendingSessions = pendingByDevice[device.id].orEmpty().map { it.sessionId }.toSet()
                             val currentRunning = lastStateByDevice[device.id]?.runtimes.orEmpty()
                                 .filter { it.status == "running" || it.status == "busy" }
                                 .map { "${device.id}|${it.sessionId}" }.toSet()
@@ -285,31 +267,33 @@ class LiveSyncService : Service() {
                             val key = device.id + "|" + runtime.sessionId
                             wasRunning[key] = runtime.status == "running" || runtime.status == "busy"
                         }
-                        val notifyPending = pendingByDevice[device.id].orEmpty()
-                        if (!RunWatcher.appVisible && Prefs.notifyDone) {
-                            for (ask in notifyPending) {
-                                val askKey = "${device.id}|${ask.sessionId}|${ask.requestId}"
-                                if (!notifiedAsks.add(askKey)) continue
-                                attempt {
-                                    Notifications.question(
-                                        this,
-                                        device.id,
-                                        ask.sessionId,
-                                        titles["${device.id}|${ask.sessionId}"].orEmpty(),
-                                        ask.title,
-                                    )
-                                }
+                    }
+                }
+
+                // 提问卡通知统一在这里发一次（LIVE / ECO 共用，避免重复推送）。
+                if (!RunWatcher.appVisible && Prefs.notifyDone) {
+                    for ((deviceId, asks) in pendingByDevice) {
+                        for (ask in asks) {
+                            val askKey = "$deviceId|${ask.sessionId}|${ask.requestId}"
+                            if (!notifiedAsks.add(askKey)) continue
+                            attempt {
+                                Notifications.question(
+                                    this,
+                                    deviceId,
+                                    ask.sessionId,
+                                    titles["$deviceId|${ask.sessionId}"].orEmpty(),
+                                    ask.title,
+                                )
                             }
                         }
-                    } else {
-                        val runtimes = attempt {
-                            withTimeout(8_000) { api.runtimes(device, token) }
-                        }.getOrNull()
-                        if (runtimes == null) {
-                            pollFailed = true
-                            continue
-                        }
-                        stateStore.putRuntimes(device.id, runtimes)
+                    }
+                }
+
+                // ECO 模式：/api/state 已经带回了 runtimes，不必再单独轮询 /api/sessions/runtimes。
+                if (mode == SyncMode.ECO) {
+                    for (device in devices) {
+                        val runtimes = lastStateByDevice[device.id]?.runtimes.orEmpty()
+                        val pendingSessions = pendingByDevice[device.id].orEmpty().map { it.sessionId }.toSet()
                         for (runtime in runtimes) {
                             val key = device.id + "|" + runtime.sessionId
                             val running = runtime.status == "running" || runtime.status == "busy"
@@ -321,17 +305,16 @@ class LiveSyncService : Service() {
                                     ?.status == "error"
                                 if (!waitingForAnswer && !RunWatcher.appVisible && Prefs.notifyDone) {
                                     val titleKey = "${device.id}|${runtime.sessionId}"
-                                    val title = titles[titleKey]
-                                        ?: attempt { titleOf(device, token, runtime.sessionId) }.getOrNull()
-                                    if (!title.isNullOrBlank()) titles[titleKey] = title
-                                    attempt {
-                                        Notifications.finished(
-                                            this,
-                                            device.id,
-                                            runtime.sessionId,
-                                            title.orEmpty(),
-                                            failed = turnFailed,
-                                        )
+                                    titles[titleKey]?.let { title ->
+                                        attempt {
+                                            Notifications.finished(
+                                                this,
+                                                device.id,
+                                                runtime.sessionId,
+                                                title,
+                                                failed = turnFailed,
+                                            )
+                                        }
                                     }
                                 }
                                 wasRunning.remove(key)

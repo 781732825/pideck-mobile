@@ -52,6 +52,28 @@ class RuntimeActionsTest {
         assertTrue(usage.overflow)
         assertEquals(1200, usage.inputTokens)
         assertEquals(98000, usage.outputTokens)
+        assertEquals("—", usage.cacheHitLine)
+    }
+
+    @Test
+    fun `cache hit line comes from host runtime state fields`() {
+        val usage = parseContextUsage(
+            json.parseToJsonElement(
+                """{"contextWindow": 960000, "contextTokens": 75477, "cacheHitPercent": 99.048, "cacheHitAveragePercent": 95.596, "cacheHitSampleCount": 587}""",
+            ),
+        )
+        assertEquals(99.048, usage.cacheHitPercent!!, 0.001)
+        assertEquals(95.596, usage.cacheHitAveragePercent!!, 0.001)
+        assertEquals(587, usage.cacheHitSampleCount)
+        assertEquals("最近 99% · 平均 95%（587 轮）", usage.cacheHitLine)
+    }
+
+    @Test
+    fun `cache hit line hides samples when host reports a single turn`() {
+        val usage = parseContextUsage(
+            json.parseToJsonElement("""{"contextWindow": 1000, "cacheHitPercent": 80.9, "cacheHitSampleCount": 1}"""),
+        )
+        assertEquals("最近 80%", usage.cacheHitLine)
     }
 
     @Test

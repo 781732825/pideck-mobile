@@ -574,7 +574,6 @@ fun ChatScreen(
                                 onClick = {
                                     overlays.more = false
                                     viewModel.refreshContext()
-                                    viewModel.refreshCacheStat()
                                     overlays.context = true
                                 },
                             )
@@ -646,7 +645,6 @@ fun ChatScreen(
                         text = "上下文 ${usage.percentLabel}",
                         onClick = {
                             viewModel.refreshContext()
-                            viewModel.refreshCacheStat()
                             overlays.context = true
                         },
                         accent = usage.overflow || usage.contextPercent >= 85,
