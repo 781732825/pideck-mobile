@@ -372,7 +372,7 @@ private fun cacheHitLine(cache: CacheStat?, busy: Boolean): String {
     if (cache == null || !cache.known) return if (busy) "读取中…" else "—"
     val latest = cache.latestPercent?.let { "$it%" } ?: "—"
     return buildString {
-        append("最近 ").append(latest)
+        append("估算（已加载窗口）· 最近 ").append(latest)
         cache.averagePercent?.let { append(" · 平均 ").append(it).append('%') }
         if (cache.samples > 1) append("（").append(cache.samples).append(" 轮）")
     }

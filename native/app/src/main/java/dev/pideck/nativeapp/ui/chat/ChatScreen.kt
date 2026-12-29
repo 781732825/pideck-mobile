@@ -55,6 +55,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -87,6 +88,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Close
 import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MenuBook
@@ -181,6 +183,7 @@ import dev.pideck.nativeapp.data.PendingImage
 import dev.pideck.nativeapp.ui.theme.SelectChip
 import java.text.SimpleDateFormat
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.distinctUntilChanged
 import java.util.Date
 import java.util.Locale
 
@@ -293,9 +296,23 @@ fun ChatScreen(
         }
     }
 
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.onForeground() }
+    // 滚到顶自动加载更早的一页（与顶部按钮并存，防重复触发）
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val first = info.visibleItemsInfo.firstOrNull()
+            first != null && first.key == "load-older" && first.offset >= -40 &&
+                !listState.isScrollInProgress && viewModel.hasOlder && !viewModel.loadingOlder
+        }.distinctUntilChanged().collect { atTopReady ->
+            if (atTopReady) {
+                kotlinx.coroutines.delay(180)
+                if (!listState.isScrollInProgress && viewModel.hasOlder && !viewModel.loadingOlder) {
+                    viewModel.loadOlder()
+                }
+            }
+        }
+    }
 
-    // 退到后台 30 秒就停收实时帧（省电，也避开系统掐断后半路卡住）；回来补历史再续订阅。
     LifecycleEventEffect(Lifecycle.Event.ON_START) { viewModel.onAppForeground() }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.onAppBackground() }
 
@@ -631,17 +648,85 @@ fun ChatScreen(
             }
         },
         bottomBar = {
-            Column {
-                // agent 正在等回答时，卡片常驻在输入条上方（滚到历史里也不会错过）
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState())
+                    .imePadding()
+                    .navigationBarsPadding(),
+            ) {
+                // 计划模式固定操作栏：即使 input 区很高、bottomBar 滚动，执行/退出也始终可见。
+                if (viewModel.composerMode == ComposerMode.Plan) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.surface)
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            if (viewModel.planReady) "计划已生成，确认后执行" else "计划模式：只读分析，先出计划再执行",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (viewModel.planReady) {
+                            TextButton(onClick = {
+                                val text = draft
+                                draft = ""
+                                ChatDrafts.clear(deviceId, viewModel.sessionId)
+                                viewModel.leavePlanMode()
+                                submitText(text.ifBlank { "按上面的计划开始执行。" }, viewModel.effectiveBusyMode)
+                            }) { Text("执行计划") }
+                        }
+                        TextButton(onClick = { viewModel.leavePlanMode() }) { Text("退出计划") }
+                    }
+                }
+                // agent 正在等回答时，卡片常驻在输入条上方（滚到历史里也不会错过）；
+                // 点开进入可滚动 ModalBottomSheet，题干/选项可滚、批准/拒绝按钮固定可见。
                 viewModel.pendingAsk?.let { request ->
-                    AskCard(
-                        request = request,
-                        busy = viewModel.askBusy,
-                        error = viewModel.askError,
-                        onRespond = { viewModel.respondAsk(it) },
-                        onCancel = { viewModel.respondAsk(dev.pideck.nativeapp.data.AskUi.cancelled()) },
-                        onDismissError = { viewModel.dismissAskError() },
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .clickable { overlays.askSheet = true },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.Filled.HelpOutline,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = "需要你回答",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
+                                Text(
+                                    text = request.title,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Icon(
+                                Icons.Filled.ChevronRight,
+                                contentDescription = "打开回答",
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        }
+                    }
                 }
                 if (viewModel.queuedTexts.isNotEmpty()) {
                     QueuedBanner(viewModel.queuedTexts)
@@ -679,6 +764,7 @@ fun ChatScreen(
                     viewModel.leavePlanMode()
                     submitText(text.ifBlank { "按上面的计划开始执行。" }, viewModel.effectiveBusyMode)
                 },
+                onExitPlanMode = { viewModel.leavePlanMode() },
                 onSend = { mode ->
                     val text = draft
                     draft = ""
@@ -1799,6 +1885,7 @@ private fun Composer(
     onModeChange: (ComposerMode) -> Unit = {},
     planReady: Boolean = false,
     onExecutePlan: () -> Unit = {},
+    onExitPlanMode: () -> Unit = {},
 ) {
     // 输入区不需要一个「底板」：之前是 Surface + tonalElevation，会在底部铺出一条
     // 顶边笔直的浅色方块，跟圆角输入卡片放一起很割裂。改成向上渐隐的遮罩，
@@ -1894,7 +1981,7 @@ private fun Composer(
 
                 null -> Unit
             }
-            // 计划模式：先把「只读分析」说清楚；产出 Plan: 之后给一键执行。
+            // 计划模式：先说清只读分析，产出 Plan: 后给一键执行，另有「退出计划」
             if (mode == ComposerMode.Plan) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
@@ -1909,6 +1996,7 @@ private fun Composer(
                     if (planReady) {
                         TextButton(onClick = onExecutePlan) { Text("执行计划") }
                     }
+                    TextButton(onClick = onExitPlanMode) { Text("退出计划") }
                 }
             }
             // 整条输入区就是一张卡片：正文在上，动作在下。

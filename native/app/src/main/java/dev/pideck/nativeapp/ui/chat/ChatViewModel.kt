@@ -50,6 +50,7 @@ import dev.pideck.nativeapp.data.ConnectionResolver
 import dev.pideck.nativeapp.data.Session
 import dev.pideck.nativeapp.data.SessionActivity
 import dev.pideck.nativeapp.data.SessionStateStore
+import dev.pideck.nativeapp.data.StateCache
 import dev.pideck.nativeapp.data.ReplyMerger
 import dev.pideck.nativeapp.data.ReplySnapshot
 import dev.pideck.nativeapp.data.StateFetch
@@ -67,6 +68,7 @@ import dev.pideck.nativeapp.data.deriveTurnStats
 import dev.pideck.nativeapp.data.HostTurnPerf
 import dev.pideck.nativeapp.data.RuntimeSnapshot
 import dev.pideck.nativeapp.data.turnStatsFromMeta
+import dev.pideck.nativeapp.watch.SyncPrefs
 import dev.pideck.nativeapp.data.TurnStatsStore
 import dev.pideck.nativeapp.data.turnUsageOf
 import dev.pideck.nativeapp.data.WorkspaceChanges
@@ -162,8 +164,8 @@ class ChatViewModel @Inject constructor(
         private set
 
     /**
-     * App 退到后台。超过 [BACKGROUND_PAUSE_MS] 仍挂着这一轮，就停收实时帧：
-     * 后台持续读 SSE 既费电、也常在系统掐断后停在半路（用户回来看到的是「卡住」）。
+     * App 退到后台。后台由 [dev.pideck.nativeapp.watch.LiveSyncService] 接管实时流；
+     * 这里保留原有「30 秒后停 UI 侧 SSE」作为省电兜底（省电模式下服务只轮询，不维护 SSE）。
      */
     fun onAppBackground() {
         backgroundAt = System.currentTimeMillis()
@@ -183,20 +185,27 @@ class ChatViewModel @Inject constructor(
         }
     }
 
-    /** App 回到前台：补一次历史（宿主可能已经跑完），再续订阅。 */
+    /**
+     * App 回到前台：先读服务写下的轻量缓存（状态摘要 / 事件标记），
+     * 只有当后台确实发生过事件或缓存落后时才做一次小窗口合并刷新，否则不重拉大页。
+     */
     fun onAppForeground() {
         if (backgroundAt == 0L) return
         backgroundAt = 0L
         pauseJob?.cancel()
         pauseJob = null
-        if (!streamPaused) return
+        val hadMissed = SyncPrefs.consumeMissedEvents()
+        val cached = device?.id?.let { StateCache.get(it) }
+        val cachedTitle = cached?.sessions?.firstOrNull { it.id == sessionId }?.title
+        if (cachedTitle != null) title = cachedTitle
+        val paused = streamPaused
         streamPaused = false
-        val seq = ++historyRefreshSeq
-        viewModelScope.launch {
-            refreshHistoryNow(seq)
+        if (paused) {
             live = null
             actionNote = "已回到前台，进度已同步"
         }
+        // 回前台轻量补拉：有后台事件、或后台暂停过当前这一轮时才刷新最新一页。
+        if (hadMissed || paused) refreshHistory()
         startStatePolling()
         startWatching()
     }
@@ -216,7 +225,18 @@ class ChatViewModel @Inject constructor(
     var title by mutableStateOf("会话")
         private set
 
+    /** 当前加载的历史窗口上限（超过就丢弃最早一页，避免长会话无限堆积卡死界面）。 */
+    internal val historyWindowCap = 300
+
     var items by mutableStateOf<List<TimelineItem>>(emptyList())
+        private set
+
+    /** 最近一次拿到的服务端消息页总数，用于判断响应是否倒退（网页版同款保护）。 */
+    internal var historyTotal: Int = 0
+        private set
+
+    /** 最近一次 refresh 是否真的替换了窗口（测试与诊断用）。 */
+    internal var skippedRedundantRefresh: Int = 0
         private set
 
     var live by mutableStateOf<ReplySnapshot?>(null)
@@ -363,6 +383,9 @@ class ChatViewModel @Inject constructor(
 
     /** [refreshHistory] 的并发守卫：只有最新一次请求的结果允许落地。 */
     private var historyRefreshSeq: Int = 0
+
+    /** fork / compact 会换掉会话文件：代数变了，旧窗口的响应一律作废。 */
+    private var historyWindowGeneration: Int = 0
 
     /** 最近一次收到流帧的时刻（空闲看护用）。 */
     private var lastStreamFrameAt: Long = 0L
@@ -712,40 +735,17 @@ class ChatViewModel @Inject constructor(
         }
     }
 
+    /** 当前已翻出的原始消息，用于只在已加载窗口里估算缓存命中率（不额外请求服务端）。 */
+    private var loadedMessages: List<ChatMessage> = emptyList()
+
     /**
-     * 拉缓存命中率：翻历史累加每轮 assistant 的 `meta.usage`。
-     *
-     * 只在打开上下文弹层时调（[refreshContext] 的伴生动作），不做定时轮询：
-     * 命中率一轮才变一次，而翻完整个会话最多 10 页请求，没必要跟着每轮跑。
+     * 估算缓存命中率：只统计当前已加载窗口内的 assistant meta.usage，不再翻 10 页 × 200。
+     * 宿主分页按用户轮次截断，翻全量在复杂会话上要几十 MB / 半分钟以上，点开上下文弹层会卡死。
      */
     fun refreshCacheStat() {
-        val target = device ?: return
-        viewModelScope.launch {
-            cacheBusy = true
-            try {
-                val builder = CacheStatBuilder()
-                var cursor: Long? = null
-                var pages = 0
-                while (pages < 10) {
-                    val page = api.messagesPage(target, token, sessionId, pageSize = 200, before = cursor)
-                    builder.addPage(page.messages)
-                    val next = page.nextBefore
-                    if (next == null || page.messages.isEmpty()) break
-                    cursor = next
-                    pages += 1
-                }
-                cacheStat = builder.build()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                if (e is CancellationException) throw e
-                // 命中率只是辅助信息，不能因为一条报错挡住上下文用量；但也不能完全没痕迹。
-                cacheStat = null
-                actionNote = "读取缓存命中率失败：" + describeConnectionError(e)
-            } finally {
-                cacheBusy = false
-            }
-        }
+        val builder = CacheStatBuilder()
+        builder.addPage(loadedMessages.toList())
+        cacheStat = builder.build()
     }
 
     /**
@@ -804,6 +804,7 @@ class ChatViewModel @Inject constructor(
                 api.runtimeCommand(target, token, runtime, "compact", extra)
                 actionNote = "已请求压缩，历史里会多出一条压缩记录"
                 delay(600)
+                resetHistoryWindow()
                 refreshHistory()
                 refreshContext()
             } catch (e: CancellationException) {
@@ -1516,7 +1517,7 @@ class ChatViewModel @Inject constructor(
                                     SessionActivity.markTurnResult(deviceId, sessionId, failed = true)
                                 }
                                 live = null
-                                // 收尾帧比落盘早一点点，等一下再以磁盘为准对齐。
+                                // 收尾帧比落盘早一点点，等一下再以磁盘为准对齐（只拉一次，不重复全量重拉）。
                                 delay(400)
                                 refreshHistory()
                             }
@@ -1842,7 +1843,8 @@ class ChatViewModel @Inject constructor(
                 )
                 editItem = null
                 editDraft = ""
-                // fork 之后会话文件换了，历史要重拉一次（旧的后半段不该再显示）
+                // fork 之后会话文件换了，旧窗口必须清掉再拉新一页
+                resetHistoryWindow()
                 refreshHistory()
                 send(text)
             } catch (e: CancellationException) {
@@ -1857,13 +1859,20 @@ class ChatViewModel @Inject constructor(
         }
     }
 
+    /** fork / compact 后会话文件换了，显式重置窗口（清掉旧游标和软上限残留），再拉新一页。 */
+    private fun resetHistoryWindow() {
+        items = emptyList()
+        loadedMessages = emptyList()
+        historyTotal = 0
+        before = null
+        hasOlder = false
+        historyWindowGeneration += 1
+    }
+
     fun refreshHistory() {
-        // 这个函数有 6 个触发点（init / send 收尾 / 600ms 补拉 / SSE 收尾 / onForeground / compact 后），
-        // 各自新开协程、彼此没有顺序。没有这个序号时，先发后到的旧响应会把新页盖回去
-        // （表现：刚发出的消息闪一下又消失），与 loadOlder() 交错时同一条消息还可能进两段，
-        // 撞上 LazyColumn 的 key 直接抛「Key was already used」。
         val seq = ++historyRefreshSeq
-        viewModelScope.launch { refreshHistoryNow(seq) }
+        val generation = historyWindowGeneration
+        viewModelScope.launch { refreshHistoryNow(seq, generation) }
     }
 
     /**
@@ -1872,7 +1881,7 @@ class ChatViewModel @Inject constructor(
      * `send()` 的 finally 要在 `NonCancellable` 里补拉，那时 `viewModelScope` 可能已经被取消 ——
      * 再走 `viewModelScope.launch` 版本等于什么都没做（注释承诺的收尾从未执行）。
      */
-    private suspend fun refreshHistoryNow(seq: Int) {
+    private suspend fun refreshHistoryNow(seq: Int, generation: Int = historyWindowGeneration) {
         // 设备被删 / 令牌读不出来时不能就这么早退：loading 初值是 true，
         // 早退的结果是聊天页永远停在「正在读取消息…」，连个错误都没有。
         val target = device ?: run {
@@ -1883,9 +1892,29 @@ class ChatViewModel @Inject constructor(
         if (items.isEmpty()) loading = true
         if (seq == historyRefreshSeq && items.isEmpty()) error = null
         try {
-            val page = api.messagesPage(target, token, sessionId, pageSize = 40)
-            if (seq != historyRefreshSeq) return
+            val page = api.messagesPage(target, token, sessionId, pageSize = 1)
+            if (seq != historyRefreshSeq || generation != historyWindowGeneration) return
             unavailable = page.unavailable
+            loadedMessages = loadedMessages + page.messages
+            val incoming = page.messages.toTimelineItems()
+            val skip = HistoryWindow.shouldSkip(
+                existing = items,
+                incoming = incoming,
+                total = page.total,
+                previousTotal = historyTotal,
+                streaming = streaming,
+                hasOlder = hasOlder,
+            )
+            if (skip) {
+                skippedRedundantRefresh += 1
+                loadedMessages = (loadedMessages + page.messages).distinctBy { it.id }.takeLast(historyWindowCap * 4)
+                historyTotal = maxOf(historyTotal, page.total)
+                before = page.nextBefore
+                hasOlder = page.nextBefore != null && items.isNotEmpty()
+                return
+            }
+            items = HistoryWindow.mergeLatest(items, incoming, historyWindowCap)
+            historyTotal = maxOf(historyTotal, page.total)
             // 整页替换会把「刚发出去、还没落盘」的本地气泡一起抹掉（表现：发出去一行字又消失）。
             // 已经出现在这一页里的（按文本尾巴对账）交给真实记录，其余继续留着等落盘。
             val landed = page.messages.filter { it.role == "user" }
@@ -1894,13 +1923,15 @@ class ChatViewModel @Inject constructor(
             val pendingLocals = items.filterIsInstance<TimelineItem.UserMessage>()
                 .filter { it.key.startsWith("local-") }
                 .filterNot { local -> landed.any { it.endsWith(local.text.trim()) } }
-            items = page.messages.toTimelineItems() + pendingLocals
+            if (pendingLocals.isNotEmpty()) {
+                items = (items - pendingLocals.toSet()) + pendingLocals
+            }
             markLastTurnResult()
             settleTurnStats(page.messages)
             lastMessageSeq = maxOf(lastMessageSeq, QueuedPrompts.baselineOf(page.messages))
             reconcileQueue(page.messages)
             before = page.nextBefore
-            hasOlder = page.nextBefore != null && page.messages.isNotEmpty()
+            hasOlder = page.nextBefore != null && items.isNotEmpty()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -1919,13 +1950,22 @@ class ChatViewModel @Inject constructor(
         // 与 refreshHistory() 共用同一把闸门：翻页期间若整体重拉过（序号变了），这一页接不上，
         // 硬拼会把同一条消息放两遍 → LazyColumn 抛「Key was already used」。
         val seq = historyRefreshSeq
+        val generation = historyWindowGeneration
         viewModelScope.launch {
             loadingOlder = true
             try {
-                val page = api.messagesPage(target, token, sessionId, pageSize = 40, before = cursor)
-                if (seq != historyRefreshSeq) return@launch
+                val page = api.messagesPage(target, token, sessionId, pageSize = 1, before = cursor)
+                if (seq != historyRefreshSeq || generation != historyWindowGeneration) return@launch
+                loadedMessages = page.messages + loadedMessages
                 val older = page.messages.toTimelineItems()
-                items = older + items
+                val merged = HistoryWindow.prependOlder(items, older, historyWindowCap)
+                if (merged.size == items.size) {
+                    // 软上限已满：仍推进游标，免得顶部一直停在同一个加载按钮上
+                    before = page.nextBefore
+                    hasOlder = page.nextBefore != null
+                    return@launch
+                }
+                items = merged
                 lastMessageSeq = maxOf(lastMessageSeq, QueuedPrompts.baselineOf(page.messages))
                 before = page.nextBefore
                 hasOlder = page.nextBefore != null && older.isNotEmpty()
@@ -2157,12 +2197,6 @@ class ChatViewModel @Inject constructor(
                     // 于是「补拉落盘消息」这条最需要跑的路永远跑不到（统计行停在 — 上）。
                     withContext(NonCancellable) {
                         refreshHistoryNow(++historyRefreshSeq)
-                        // 落盘比收尾帧略晚：第一次重拉可能还没这条 assistant 消息，
-                        // 补一次把统计行的 tokens 补上（已经结算过就什么都不做）。
-                        if (turnStartedAt > 0L) {
-                            delay(600)
-                            if (turnStartedAt > 0L) refreshHistoryNow(++historyRefreshSeq)
-                        }
                     }
                     // 结算完再放开「发送」：提前置 false 时用户下一条一按 resetTurnClock
                     // 就把还没结算的秒表清零，连发两条的统计会串台。

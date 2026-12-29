@@ -13,8 +13,9 @@ import dev.pideck.nativeapp.data.Prefs
 import dev.pideck.nativeapp.data.QuickMessages
 import dev.pideck.nativeapp.data.TurnStatsStore
 import dev.pideck.nativeapp.ui.sessions.GroupCollapse
+import dev.pideck.nativeapp.watch.LiveSyncWatcher
 import dev.pideck.nativeapp.watch.Notifications
-import dev.pideck.nativeapp.watch.RunWatcher
+import dev.pideck.nativeapp.watch.SyncPrefs
 
 @HiltAndroidApp
 class PiDeckApp : Application() {
@@ -33,16 +34,16 @@ class PiDeckApp : Application() {
         TurnStatsStore.attach(this)
         QuickMessages.attach(this)
         dev.pideck.nativeapp.data.LocalPrompts.attach(this)
-        // 前后台切换：切后台时尝试起看护服务（Android 12+ 可能拒绝，外面有 runCatching），
-        // 回前台时把可见标记置回来，这样「跑完了」的通知只在真看不见 App 时弹。
+        SyncPrefs.load(this, prefsScope)
+        // 前后台切换：前台可见时按模式启动常驻同步服务（省电 12s 轮询 / 实时 SSE）。
+        // 回前台把可见标记置回来，这样「跑完了」的通知只在真看不见 App 时弹。
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) {
-                RunWatcher.appVisible = true
+                LiveSyncWatcher.onForeground(this@PiDeckApp)
             }
 
             override fun onStop(owner: LifecycleOwner) {
-                RunWatcher.appVisible = false
-                RunWatcher.start(this@PiDeckApp)
+                LiveSyncWatcher.onBackground(this@PiDeckApp)
             }
         })
     }

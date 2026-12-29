@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import dev.pideck.nativeapp.MainActivity
 import dev.pideck.nativeapp.R
@@ -87,6 +88,39 @@ object Notifications {
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(openApp(context))
             .build()
+
+    /** 实时同步模式的常驻通知（带「打开设置 / 省电设置」快捷动作，省电白名单可一键跳转）。 */
+    fun liveSync(context: Context, text: String): android.app.Notification =
+        NotificationCompat.Builder(context, CHANNEL_ACTIVE)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("PiDeck 后台同步")
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setOngoing(true)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setContentIntent(openApp(context))
+            .addAction(android.R.drawable.ic_menu_manage, "电池设置", openBatteryPendingIntent(context))
+            .build()
+
+    /** 跳到电池优化白名单设置（设置页与常驻通知共用）。 */
+    fun openBatterySettings(context: Context): Boolean = attempt {
+        val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+        true
+    }.getOrDefault(false)
+
+    private fun openBatteryPendingIntent(context: Context): PendingIntent {
+        val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return PendingIntent.getActivity(
+            context,
+            1,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
 
     /**
      * 「在等你回答」：agent 抛了一张问答卡（`/api/state` 的 `pendingUiRequests`）。

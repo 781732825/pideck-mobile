@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -26,6 +27,9 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -92,6 +96,41 @@ private val MULTI_SAVER = listSaver<Set<String>, String>(
     restore = { it.toSet() },
 )
 
+/**
+ * 审批/提问卡的外壳：抽成可滚动 ModalBottomSheet，题干与选项可滚，底部按钮始终可见。
+ *
+ * 放在聊天页 bottomBar 里时，长题干 + 多选项 + 输入框会连同 Composer 一起占满屏幕，
+ * 把批准/选项按钮挤出可视区；弹窗里把内容区限制在屏幕高度的 70% 内可滚动，
+ * 提交/取消固定在底部，避免「看得见问题但点不到按钮」。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AskCardSheet(
+    request: PendingUiRequest,
+    busy: Boolean,
+    error: String?,
+    onRespond: (JsonObject) -> Unit,
+    onCancel: () -> Unit,
+    onDismissError: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = { if (!busy) onCancel() },
+        sheetState = sheetState,
+        dragHandle = null,
+    ) {
+        AskCard(
+            request = request,
+            busy = busy,
+            error = error,
+            onRespond = onRespond,
+            onCancel = onCancel,
+            onDismissError = onDismissError,
+            inSheet = true,
+        )
+    }
+}
+
 @Composable
 fun AskCard(
     request: PendingUiRequest,
@@ -100,6 +139,7 @@ fun AskCard(
     onRespond: (JsonObject) -> Unit,
     onCancel: () -> Unit,
     onDismissError: () -> Unit,
+    inSheet: Boolean = false,
 ) {
     val questions = request.batchQuestions
     val isBatch = questions.isNotEmpty()
@@ -150,12 +190,19 @@ fun AskCard(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        shape = RoundedCornerShape(16.dp),
+            .then(if (inSheet) Modifier else Modifier.padding(horizontal = 12.dp, vertical = 6.dp)),
+        shape = RoundedCornerShape(if (inSheet) 0.dp else 16.dp),
         color = MaterialTheme.colorScheme.secondaryContainer,
         tonalElevation = 1.dp,
     ) {
-        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+        Column(
+            modifier = Modifier
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .then(
+                    if (inSheet) Modifier.fillMaxHeight(0.86f)
+                    else Modifier.heightIn(max = 260.dp),
+                ),
+        ) {
             // 标题栏 = 折叠开关：整条可点，右侧箭头指示状态。
             Row(
                 modifier = Modifier
@@ -221,13 +268,30 @@ fun AskCard(
                         )
                     }
 
+                    if (prompt.isNotBlank()) {
+                        Text(
+                            text = prompt,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                    }
+
+                    // 题干与选项占满剩余空间、内部可滚；下面的错误与「取消回答」始终固定可见。
                     Column(
                         modifier = Modifier
                             .padding(top = 10.dp)
-                            .heightIn(max = 320.dp)
+                            .then(if (inSheet) Modifier.weight(1f) else Modifier)
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        if (prompt.isNotBlank()) {
+                            Text(
+                                text = prompt,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        }
                         when {
                             options.isNotEmpty() && type == "multi_select" -> {
                                 options.forEach { option ->

@@ -1,6 +1,5 @@
 package dev.pideck.nativeapp.watch
 
-import dev.pideck.nativeapp.data.attempt
 import android.content.Context
 import android.content.Intent
 import android.util.Log
@@ -15,22 +14,17 @@ import androidx.core.content.ContextCompat
  */
 object RunWatcher {
 
-    /** App 是否处在可见状态（由 ProcessLifecycleOwner 维护，服务用它决定要不要弹通知）。 */
-    @Volatile
-    var appVisible: Boolean = true
-        internal set
+    /**
+     * App 可见性（由 ProcessLifecycleOwner 维护，服务用它决定要不要弹通知）。
+     *
+     * 兼容旧代码里 `RunWatcher.appVisible` 的读法：现在由 [LiveSyncWatcher] 统一维护。
+     */
+    var appVisible: Boolean
+        get() = LiveSyncWatcher.appVisible
+        set(value) { LiveSyncWatcher.appVisible = value }
 
     /** 启动看护。前台时调用才稳（Android 12+ 限制后台启动前台服务）。 */
-    fun start(context: Context) {
-        val intent = Intent(context, RunWatchService::class.java)
-        // Android 12+ 在后台起前台服务会抛 ForegroundServiceStartNotAllowedException。
-        // 以前这里被 attempt 静默吞掉，表现只是「跑完了没有通知」；至少留一行诊断。
-        attempt { ContextCompat.startForegroundService(context, intent) }
-            .exceptionOrNull()
-            ?.let { Log.w("PiDeck", "看护服务启动失败（多半是后台启动限制）", it) }
-    }
+    fun start(context: Context) = LiveSyncWatcher.start(context)
 
-    fun stop(context: Context) {
-        attempt { context.stopService(Intent(context, RunWatchService::class.java)) }
-    }
+    fun stop(context: Context) = LiveSyncWatcher.stop(context)
 }

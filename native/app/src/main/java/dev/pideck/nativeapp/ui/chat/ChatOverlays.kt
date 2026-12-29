@@ -29,6 +29,7 @@ import kotlinx.coroutines.CoroutineScope
  */
 internal class ChatOverlays {
     var workspace by mutableStateOf(false)
+    var askSheet by mutableStateOf(false)
     var model by mutableStateOf(false)
     var thinking by mutableStateOf(false)
     var history by mutableStateOf(false)
@@ -66,6 +67,24 @@ internal fun ChatOverlayHost(
     onJumpTo: (String) -> Unit,
     onScrolledAway: () -> Unit,
 ) {
+    viewModel.pendingAsk?.let { request ->
+        if (overlays.askSheet) {
+            AskCardSheet(
+                request = request,
+                busy = viewModel.askBusy,
+                error = viewModel.askError,
+                onRespond = { response ->
+                    overlays.askSheet = false
+                    viewModel.respondAsk(response)
+                },
+                onCancel = {
+                    overlays.askSheet = false
+                    viewModel.respondAsk(dev.pideck.nativeapp.data.AskUi.cancelled())
+                },
+                onDismissError = viewModel::dismissAskError,
+            )
+        }
+    }
     if (overlays.prompts) {
         ComposerPanelSheet(
             tab = overlays.panelTab,

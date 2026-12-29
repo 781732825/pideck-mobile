@@ -59,6 +59,11 @@ import dev.pideck.nativeapp.data.UpdateCheck
 import dev.pideck.nativeapp.data.UpdateState
 import dev.pideck.nativeapp.ui.common.openNotificationSettings
 import dev.pideck.nativeapp.ui.common.openUrl
+import dev.pideck.nativeapp.watch.Notifications
+import dev.pideck.nativeapp.watch.SyncMode
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * 设置项的下拉选择器：一枚和首页同款的胶囊，点开是带勾的菜单。
@@ -280,6 +285,83 @@ fun SettingsScreen(
             )
 
             Spacer(Modifier.height(12.dp))
+            SectionTitle("后台实时同步")
+            DropdownSetting(
+                value = viewModel.syncMode,
+                options = SyncMode.entries.toList(),
+                label = { it.label },
+                onSelect = { viewModel.chooseSyncMode(it) },
+            )
+            Text(
+                "省电通知模式：后台每 12 秒轮询一次，只推送「跑完 / 需要回答」；实时同步模式：常驻通知 + SSE 实时连接，回前台先看本地状态摘要，仅后台有事件时补拉最新一页。",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("常驻通知", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "Android 前台服务必须有可见通知。关掉后实时同步无法工作，会自动退回省电通知模式。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Switch(
+                    checked = viewModel.liveNotification,
+                    onCheckedChange = { viewModel.toggleLiveNotification(it) },
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                AppButton(
+                    text = "通知设置",
+                    onClick = { openNotificationSettings(context) },
+                    style = AppButtonStyle.Ghost,
+                    modifier = Modifier.weight(1f),
+                )
+                AppButton(
+                    text = "电池设置",
+                    onClick = { Notifications.openBatterySettings(context) },
+                    style = AppButtonStyle.Ghost,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Text(
+                "想要后台持续收数据，请允许通知、关闭电池优化，并保持常驻通知不被划掉。Android 14+ 的 dataSync 前台服务 24 小时内最多运行 6 小时，到时会自动降级；厂商杀后台、重启或断网时无法保证实时在线（进程被杀后不做秒级推送）。",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.outline,
+            )
+            if (viewModel.degradedReason != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "降级提示：${viewModel.degradedReason}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    OutlinedButton(onClick = { viewModel.clearDegraded() }) { Text("知道了") }
+                }
+            }
+            InfoRow("上次同步", formatSyncTime(viewModel.lastSyncAt))
+            InfoRow("实时连接", when {
+                viewModel.sseConnected -> "已连接（SSE）"
+                viewModel.reconnecting -> "断线重连中"
+                viewModel.syncMode == SyncMode.LIVE -> "未连接"
+                else -> "省电轮询（未使用 SSE）"
+            })
+            InfoRow("最近事件", formatSyncTime(viewModel.lastEventAt))
+
+            Spacer(Modifier.height(12.dp))
             SectionTitle("诊断")
             // 闪退现场一没就只剩一句描述。这里给出栈，用户直接复制粘贴就能定位。
             val crash = viewModel.crashLog
@@ -403,6 +485,21 @@ fun SettingsScreen(
             Spacer(Modifier.height(24.dp))
         }
     }
+}
+
+@Composable
+private fun formatSyncTime(ts: Long): String {
+    if (ts <= 0L) return "尚无记录"
+    val now = System.currentTimeMillis()
+    val ago = (now - ts) / 1000L
+    val relative = when {
+        ago < 60 -> "刚刚"
+        ago < 3600 -> "${ago / 60} 分钟前"
+        ago < 86400 -> "${ago / 3600} 小时前"
+        else -> "${ago / 86400} 天前"
+    }
+    val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(ts))
+    return "$time（$relative）"
 }
 
 @Composable

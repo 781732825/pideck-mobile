@@ -18,6 +18,10 @@ import dev.pideck.nativeapp.data.StateCache
 import dev.pideck.nativeapp.data.ThemeMode
 import dev.pideck.nativeapp.data.UpdateCenter
 import dev.pideck.nativeapp.data.UpdateState
+import dev.pideck.nativeapp.watch.LiveSyncWatcher
+import dev.pideck.nativeapp.watch.SyncMode
+import dev.pideck.nativeapp.watch.SyncPrefs
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -74,6 +78,22 @@ class SettingsViewModel @Inject constructor(
     var crashLog by mutableStateOf<String?>(null)
         private set
 
+    /** 后台实时同步设置：模式与常驻通知开关（由 SyncPrefs 持久化）。 */
+    var syncMode by mutableStateOf(SyncPrefs.syncMode)
+        private set
+    var liveNotification by mutableStateOf(SyncPrefs.liveNotification)
+        private set
+    var lastSyncAt by mutableStateOf(SyncPrefs.lastSyncAt.value)
+        private set
+    var lastEventAt by mutableStateOf(SyncPrefs.lastEventAt.value)
+        private set
+    var sseConnected by mutableStateOf(SyncPrefs.sseConnected.value)
+        private set
+    var reconnecting by mutableStateOf(SyncPrefs.reconnecting.value)
+        private set
+    var degradedReason by mutableStateOf(SyncPrefs.degradedReason.value)
+        private set
+
     init {
         // Prefs 的镜像值可能还没读完（Application 里是异步灌的），先取一次再订
         viewModelScope.launch {
@@ -85,6 +105,19 @@ class SettingsViewModel @Inject constructor(
             expandInterimStream = Prefs.expandInterimFlow.first()
             autoCheckUpdate = Prefs.autoCheckUpdate
         }
+        // 后台同步的诊断状态是进程内 StateFlow，进设置页订阅、离开自动随 ViewModel 清掉。
+        viewModelScope.launch {
+            SyncPrefs.awaitLoaded()
+            syncMode = SyncPrefs.syncMode
+            liveNotification = SyncPrefs.liveNotification
+        }
+        viewModelScope.launch { SyncPrefs.syncModeFlow.collectLatest { syncMode = it } }
+        viewModelScope.launch { SyncPrefs.liveNotificationFlow.collectLatest { liveNotification = it } }
+        viewModelScope.launch { SyncPrefs.lastSyncAt.collectLatest { lastSyncAt = it } }
+        viewModelScope.launch { SyncPrefs.lastEventAt.collectLatest { lastEventAt = it } }
+        viewModelScope.launch { SyncPrefs.sseConnected.collectLatest { sseConnected = it } }
+        viewModelScope.launch { SyncPrefs.reconnecting.collectLatest { reconnecting = it } }
+        viewModelScope.launch { SyncPrefs.degradedReason.collectLatest { degradedReason = it } }
         viewModelScope.launch {
             val devices = attempt { repository.devices.first() }.getOrDefault(emptyList())
             deviceCount = devices.size
@@ -136,6 +169,27 @@ class SettingsViewModel @Inject constructor(
     /** 手点「检查更新」：不管之前查过什么都重来一次。 */
     fun checkUpdate() {
         viewModelScope.launch { UpdateCenter.check(force = true) }
+    }
+
+    fun chooseSyncMode(mode: SyncMode) {
+        syncMode = mode
+        viewModelScope.launch {
+            SyncPrefs.setSyncMode(context, mode)
+            LiveSyncWatcher.ensureStarted(context)
+        }
+    }
+
+    fun toggleLiveNotification(enabled: Boolean) {
+        liveNotification = enabled
+        viewModelScope.launch {
+            SyncPrefs.setLiveNotification(context, enabled)
+            LiveSyncWatcher.ensureStarted(context)
+        }
+    }
+
+    fun clearDegraded() {
+        SyncPrefs.clearDegraded()
+        degradedReason = null
     }
 
     fun removeDevice(id: String) {
