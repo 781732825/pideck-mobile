@@ -259,24 +259,6 @@ fun AskCard(
                 exit = shrinkVertically() + fadeOut(),
             ) {
                 Column {
-                    if (prompt.isNotBlank()) {
-                        Text(
-                            text = prompt,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.padding(top = 8.dp),
-                        )
-                    }
-
-                    if (prompt.isNotBlank()) {
-                        Text(
-                            text = prompt,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.padding(top = 8.dp),
-                        )
-                    }
-
                     // 题干与选项占满剩余空间、内部可滚；下面的错误与「取消回答」始终固定可见。
                     Column(
                         modifier = Modifier

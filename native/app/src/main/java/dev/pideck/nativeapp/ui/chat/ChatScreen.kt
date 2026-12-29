@@ -669,7 +669,8 @@ fun ChatScreen(
                     .imePadding()
                     .navigationBarsPadding(),
             ) {
-                // 计划模式固定操作栏：即使 input 区很高、bottomBar 滚动，执行/退出也始终可见。
+                // 计划模式固定操作栏：即使 input 区很高、bottomBar 滚动，执行/退出也始终可见，
+                // 与 Composer 内的提示二选一，避免重复占高。
                 if (viewModel.composerMode == ComposerMode.Plan) {
                     Row(
                         modifier = Modifier
@@ -753,32 +754,31 @@ fun ChatScreen(
                 }
                 TurnStatsLine(stats = viewModel.turnStats, streaming = viewModel.streaming)
                 Composer(
-                value = draft,
-                onValueChange = { text ->
-                    draft = text
-                    ChatDrafts.put(deviceId, viewModel.sessionId, text)
-                },
-                sending = viewModel.streaming,
-                images = viewModel.images,
-                imageError = viewModel.imageError,
-                onAttach = { overlays.attach = true },
-                onRemoveImage = { viewModel.removeImage(it) },
-                onDismissImageError = { viewModel.dismissImageError() },
-                busyMode = viewModel.effectiveBusyMode,
-                busyModes = viewModel.busyModes,
-                onBusyModeChange = { viewModel.rememberBusySendMode(it) },
-                mode = viewModel.composerMode,
-                onModeChange = { viewModel.chooseComposerMode(it) },
-                planReady = viewModel.planReady,
-                onExecutePlan = {
-                    val text = draft
-                    draft = ""
-                    ChatDrafts.clear(deviceId, viewModel.sessionId)
-                    viewModel.leavePlanMode()
-                    submitText(text.ifBlank { "按上面的计划开始执行。" }, viewModel.effectiveBusyMode)
-                },
-                onExitPlanMode = { viewModel.leavePlanMode() },
-                onSend = { mode ->
+                    value = draft,
+                    onValueChange = { text ->
+                        draft = text
+                        ChatDrafts.put(deviceId, viewModel.sessionId, text)
+                    },
+                    sending = viewModel.streaming,
+                    images = viewModel.images,
+                    imageError = viewModel.imageError,
+                    onAttach = { overlays.attach = true },
+                    onRemoveImage = { viewModel.removeImage(it) },
+                    onDismissImageError = { viewModel.dismissImageError() },
+                    busyMode = viewModel.effectiveBusyMode,
+                    busyModes = viewModel.busyModes,
+                    onBusyModeChange = { viewModel.rememberBusySendMode(it) },
+                    mode = viewModel.composerMode,
+                    onModeChange = { viewModel.chooseComposerMode(it) },
+                    planReady = viewModel.planReady,
+                    onExecutePlan = {
+                        val text = draft
+                        draft = ""
+                        ChatDrafts.clear(deviceId, viewModel.sessionId)
+                        viewModel.leavePlanMode()
+                        submitText(text.ifBlank { "按上面的计划开始执行。" }, viewModel.effectiveBusyMode)
+                    },
+                    onSend = { mode ->
                     val text = draft
                     draft = ""
                     ChatDrafts.clear(deviceId, viewModel.sessionId)
@@ -1903,7 +1903,6 @@ private fun Composer(
     onModeChange: (ComposerMode) -> Unit = {},
     planReady: Boolean = false,
     onExecutePlan: () -> Unit = {},
-    onExitPlanMode: () -> Unit = {},
 ) {
     // 输入区不需要一个「底板」：之前是 Surface + tonalElevation，会在底部铺出一条
     // 顶边笔直的浅色方块，跟圆角输入卡片放一起很割裂。改成向上渐隐的遮罩，
@@ -1999,24 +1998,7 @@ private fun Composer(
 
                 null -> Unit
             }
-            // 计划模式：先说清只读分析，产出 Plan: 后给一键执行，另有「退出计划」
-            if (mode == ComposerMode.Plan) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        if (planReady) "计划已生成，确认后执行" else "计划模式：只读分析，先出计划再执行",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (planReady) {
-                        TextButton(onClick = onExecutePlan) { Text("执行计划") }
-                    }
-                    TextButton(onClick = onExitPlanMode) { Text("退出计划") }
-                }
-            }
+            // 计划模式的提示与操作栏在 bottomBar 顶部固定显示，这里不再重复占高。
             // 整条输入区就是一张卡片：正文在上，动作在下。
             // 以前是「圆形按钮 + 输入框 + 圆形按钮」并排，两个浮在框外的圆点看着很别扭。
             Surface(

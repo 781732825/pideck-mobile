@@ -207,6 +207,7 @@ class ChatViewModel @Inject constructor(
         startStatePolling()
         startWatching()
     }
+
     private var merger = ReplyMerger()
 
     /**
@@ -217,7 +218,6 @@ class ChatViewModel @Inject constructor(
      * 回放本轮已产出的帧）。两条流互斥：本端发送期间忽略订阅帧，避免同一轮渲染两遍。
      */
     private var watchJob: Job? = null
-    private var firstResume = true
     private var watchMerger = ReplyMerger()
 
     var title by mutableStateOf("会话")
@@ -1451,18 +1451,6 @@ class ChatViewModel @Inject constructor(
      * 后台时系统可能把 SSE 掐掉而 OkHttp 那边还挂着「已连接」，光等它自己发现要很久；
      * 直接重开一次最省事（服务端会在订阅时回放本轮已产出的帧）。
      */
-    fun onForeground() {
-        if (firstResume) {
-            firstResume = false
-            return
-        }
-        refreshHistory()
-        watchJob?.cancel()
-        watchJob = null
-        startWatching()
-        startStatePolling()
-    }
-
     /** 常驻订阅会话流；断线退避重连，一轮结束后不退订（对齐服务端 keepAlive）。 */
     private fun startWatching() {
         if (device == null) return

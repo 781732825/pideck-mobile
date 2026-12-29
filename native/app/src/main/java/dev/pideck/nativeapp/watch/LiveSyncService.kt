@@ -29,11 +29,14 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.random.Random
@@ -157,6 +160,7 @@ class LiveSyncService : Service() {
                 var pollFailed = false
                 var streamConnected = false
                 val initialRunning = wasRunning.toMap()
+                var watchJobs: List<Job> = emptyList()
 
                 for (device in devices) {
                     val token = attempt { repository.tokenOf(device.id) }.getOrNull()
@@ -180,94 +184,62 @@ class LiveSyncService : Service() {
                     val pending = pendingByDevice[device.id].orEmpty()
 
                     if (mode == SyncMode.LIVE) {
-                        // 实时模式：订阅 /api/events，收到帧就写事件标记与轻量状态；
-                        // 与 /api/state 的 ETag 对账分开做，避免事件帧的 collect 把轮询卡住。
-                        var gotFrame = false
-                        var liveConnected = false
-                        attempt {
-                            withTimeout(20_000) {
-                                api.stateEvents(device, token).collect { raw ->
-                                    gotFrame = true
-                                    liveConnected = true
-                                    failures = 0
-                                    SyncPrefs.markEvent(missed = !RunWatcher.appVisible)
-                                    SyncPrefs.markSync()
-                                    handleStateFrame(device, raw, titles, etags, pendingByDevice, lastStateByDevice)
-                                }
-                            }
-                        }
-                        if (!gotFrame) pollFailed = true
-                        streamConnected = streamConnected || liveConnected
-                        if (streamConnected) {
-                            val reconcile = attempt {
-                                withTimeout(8_000) { api.state(device, token, etags[device.id]) }
-                            }.getOrNull()
-                            if (reconcile is StateFetch.Fresh && reconcile.etag != null) {
-                                etags[device.id] = reconcile.etag
-                                pendingByDevice[device.id] = reconcile.state.pendingUiRequests
-                                lastStateByDevice[device.id] = reconcile.state
-                                stateStore.put(device.id, reconcile.state)
-                                reconcile.state.sessions.forEach { session ->
-                                    session.title.takeIf { it.isNotBlank() }?.let {
-                                        titles["${device.id}|${session.id}"] = it
-                                    }
-                                }
-                                SyncPrefs.markSync()
-                            }
-                        }
-                        // 后台实时同步：活跃会话也挂一条 /api/sessions/:id/stream，
-                        // 收到回复帧就记事件标记，回前台可据此做小窗口合并刷新。
+                        // 实时模式：SSE 是长期流，必须并发挂起、每轮只跑一个窗口（30s），
+                        // 否则持续的 state 帧会让 withTimeout 永远不触发，/api/state 对账、
+                        // 活跃会话流、通知与常驻通知更新都被阻塞。
+                        val streams = mutableListOf(SseSubscription("events"))
                         val sessionIds = lastStateByDevice[device.id]?.runtimes.orEmpty()
                             .filter { it.status == "running" || it.status == "busy" }
                             .map { it.sessionId }.distinct() +
-                            pendingByDevice[device.id].orEmpty().map { it.sessionId }.distinct()
-                        var streamFailure = false
-                        for (sessionId in sessionIds.take(3)) {
-                            var streamed = false
-                            attempt {
-                                withTimeout(20_000) {
-                                    api.sessionStream(device, token, sessionId).collect { frame ->
-                                        streamed = true
-                                        streamConnected = true
-                                        SyncPrefs.markEvent(missed = !RunWatcher.appVisible)
-                                        SyncPrefs.markSync()
-                                    }
+                            pending.map { it.sessionId }.distinct()
+                        sessionIds.take(3).forEach { streams += SseSubscription("session:$it", it) }
+                        watchJobs = watchJobs + streams.map { sub ->
+                            scope.launch {
+                                val flow: Flow<Any> = if (sub.sessionId == null) {
+                                    api.stateEvents(device, token)
+                                } else {
+                                    api.sessionStream(device, token, sub.sessionId)
                                 }
-                            }
-                            if (!streamed) streamFailure = true
-                        }
-                        if (streamFailure) pollFailed = true
-                        // 实时模式的运行态统一走 /api/state 快照：找出这轮从 running 变 idle 的会话发通知。
-                        if (!RunWatcher.appVisible && Prefs.notifyDone) {
-                            val pendingSessions = pendingByDevice[device.id].orEmpty().map { it.sessionId }.toSet()
-                            val currentRunning = lastStateByDevice[device.id]?.runtimes.orEmpty()
-                                .filter { it.status == "running" || it.status == "busy" }
-                                .map { "${device.id}|${it.sessionId}" }.toSet()
-                            for (key in initialRunning.keys) {
-                                if (initialRunning[key] == true && key !in currentRunning) {
-                                    val sessionId = key.substringAfter("|")
-                                    val waitingForAnswer = sessionId in pendingSessions
-                                    val turnFailed = lastStateByDevice[device.id]?.sessions
-                                        ?.firstOrNull { it.id == sessionId }?.status == "error"
-                                    if (!waitingForAnswer) {
-                                        attempt {
-                                            Notifications.finished(
-                                                this,
-                                                device.id,
-                                                sessionId,
-                                                titles[key].orEmpty(),
-                                                failed = turnFailed,
-                                            )
+                                var gotFrame = false
+                                try {
+                                    withTimeout(LIVE_STREAM_WINDOW_MS) {
+                                        flow.collect { frame ->
+                                            gotFrame = true
+                                            failures = 0
+                                            SyncPrefs.markEvent(missed = !RunWatcher.appVisible)
+                                            SyncPrefs.markSync()
+                                            if (frame is String) {
+                                                handleStateFrame(
+                                                    device,
+                                                    frame,
+                                                    titles,
+                                                    etags,
+                                                    pendingByDevice,
+                                                    lastStateByDevice,
+                                                )
+                                            }
                                         }
                                     }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Throwable) {
+                                    Log.w("PiDeckLiveSync", "${sub.label} 断开：${e::class.java.simpleName}: ${e.message}")
+                                } finally {
+                                    if (gotFrame) streamConnected = true else pollFailed = true
                                 }
                             }
                         }
-                        for (runtime in lastStateByDevice[device.id]?.runtimes.orEmpty()) {
-                            val key = device.id + "|" + runtime.sessionId
-                            wasRunning[key] = runtime.status == "running" || runtime.status == "busy"
-                        }
                     }
+                }
+
+                // 等待本轮并发 SSE 窗口结束；wake 触发（网络切换）时提前打断，立即重连。
+                wake = CompletableDeferred()
+                withTimeoutOrNull(LIVE_STREAM_WINDOW_MS) { wake?.await() }
+                wake = null
+                watchJobs.forEach { it.cancel() }
+                runCatching { withContext(NonCancellable) { watchJobs.forEach { it.join() } } }
+                if (mode == SyncMode.LIVE && devices.isNotEmpty()) {
+                    SyncPrefs.sseConnected.value = streamConnected
                 }
 
                 // 提问卡通知统一在这里发一次（LIVE / ECO 共用，避免重复推送）。
@@ -285,6 +257,39 @@ class LiveSyncService : Service() {
                                     ask.title,
                                 )
                             }
+                        }
+                    }
+                }
+
+                // 实时模式的运行态统一走 /api/state 快照：找出这轮从 running 变 idle 的会话发通知。
+                if (mode == SyncMode.LIVE) {
+                    for (device in devices) {
+                        val pendingSessions = pendingByDevice[device.id].orEmpty().map { it.sessionId }.toSet()
+                        val currentRunning = lastStateByDevice[device.id]?.runtimes.orEmpty()
+                            .filter { it.status == "running" || it.status == "busy" }
+                            .map { "${device.id}|${it.sessionId}" }.toSet()
+                        for (key in initialRunning.keys) {
+                            if (initialRunning[key] == true && key !in currentRunning) {
+                                val sessionId = key.substringAfter("|")
+                                val waitingForAnswer = sessionId in pendingSessions
+                                val turnFailed = lastStateByDevice[device.id]?.sessions
+                                    ?.firstOrNull { it.id == sessionId }?.status == "error"
+                                if (!waitingForAnswer) {
+                                    attempt {
+                                        Notifications.finished(
+                                            this,
+                                            device.id,
+                                            sessionId,
+                                            titles[key].orEmpty(),
+                                            failed = turnFailed,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        for (runtime in lastStateByDevice[device.id]?.runtimes.orEmpty()) {
+                            val key = device.id + "|" + runtime.sessionId
+                            wasRunning[key] = runtime.status == "running" || runtime.status == "busy"
                         }
                     }
                 }
@@ -332,13 +337,16 @@ class LiveSyncService : Service() {
                 }
                 notifiedAsks.retainAll(liveAskKeys)
 
-                SyncPrefs.sseConnected.value = mode == SyncMode.LIVE && streamConnected
                 val runningCount = lastStateByDevice.values.sumOf { state ->
                     state.runtimes.count { it.status == "running" || it.status == "busy" }
                 }
                 attempt {
                     getSystemService(android.app.NotificationManager::class.java)
                         ?.notify(Notifications.ACTIVE_ID, Notifications.liveSync(this, descriptor(mode, runningCount)))
+                }
+
+                if (mode == SyncMode.ECO) {
+                    SyncPrefs.sseConnected.value = false
                 }
 
                 if (!pollFailed) {
@@ -373,7 +381,6 @@ class LiveSyncService : Service() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                if (e is CancellationException) throw e
                 Log.w("PiDeckLiveSync", "同步失败：${e::class.java.simpleName}: ${e.message}")
                 failures += 1
                 SyncPrefs.reconnecting.value = true
@@ -385,6 +392,8 @@ class LiveSyncService : Service() {
             }
         }
     }
+
+    private data class SseSubscription(val label: String, val sessionId: String? = null)
 
     /** `/api/events` 的 state 帧就是一份完整 `/api/state`；只写摘要，不碰消息正文。 */
     private fun handleStateFrame(
@@ -420,5 +429,7 @@ class LiveSyncService : Service() {
 
     private companion object {
         const val POLL_INTERVAL_MS = 12_000L
+        /** 实时模式每轮 SSE 窗口：到点重连，避免长连接被 NAT 静默掐断后无感知。 */
+        const val LIVE_STREAM_WINDOW_MS = 30_000L
     }
 }

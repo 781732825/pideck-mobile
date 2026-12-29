@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.asStateFlow
 /**
  * 「点通知要跳进哪个会话」的交接台。
  *
- * 通知是 [RunWatchService] 发的，导航在 Compose 里做，两边不共享 ViewModel：
+ * 通知是 [LiveSyncService] 发的，导航在 Compose 里做，两边不共享 ViewModel：
  * `MainActivity` 在 `onCreate` / `onNewIntent` 里把 Intent 里的目标丢进来，
  * `AppNav` 取走 —— 冷启动用 [take] 直接把它当起点（不闪一下首页），
  * 热启动靠 [flow] 收到就跳。
