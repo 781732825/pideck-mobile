@@ -161,10 +161,10 @@ fun slashArgument(text: String, command: SlashCommand): String =
 fun ComposerSuggest(
     files: List<FileNode>,
     commands: List<CommandEntry>,
-    loading: Boolean = false,
     onPickFile: (FileNode) -> Unit,
     onPickCommand: (CommandEntry) -> Unit,
     modifier: Modifier = Modifier,
+    loading: Boolean = false,
 ) {
     val rows: Int = if (commands.isNotEmpty()) commands.size else files.size
     if (rows == 0) {

@@ -22,7 +22,6 @@ object Notifications {
     const val ACTIVE_ID = 0x7E0
 
     fun ensureChannels(context: Context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL_ACTIVE, "正在等待回复", NotificationManager.IMPORTANCE_LOW).apply {

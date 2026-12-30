@@ -38,7 +38,9 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             if (!Prefs.shouldAskNotificationPermission(this@MainActivity)) return@launch
             Prefs.markNotificationPermissionAsked(this@MainActivity)
-            notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
         }
         takeNotificationTarget(intent)
         setContent {

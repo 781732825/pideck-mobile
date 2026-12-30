@@ -1,5 +1,6 @@
 package dev.pideck.nativeapp.ui.sessions
 
+import android.annotation.SuppressLint
 import dev.pideck.nativeapp.data.attempt
 import android.content.Context
 import androidx.compose.runtime.getValue
@@ -23,8 +24,10 @@ import kotlinx.coroutines.withContext
  * - 关：一律从「全部收起」开始。
  * 无论哪种，改动都会立刻写盘，所以切回「恢复上次状态」时用得上。
  */
+@SuppressLint("StaticFieldLeak")
 object GroupCollapse {
 
+    // 只存 applicationContext（Application 生命周期，不存在 Activity 泄漏）；lint 只看字段类型，故在 object 上抑制。
     private var context: Context? = null
     private var scope: CoroutineScope? = null
 

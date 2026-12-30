@@ -1,5 +1,7 @@
 package dev.pideck.nativeapp.data
 
+import android.annotation.SuppressLint
+
 import android.content.Context
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
@@ -19,6 +21,7 @@ import kotlinx.serialization.json.contentOrNull
  * 于是这里给一个本机的模板抽屉：长文本（几 KB 那种）、带标题、可预览可删除，
  * 存在手机上，跟快捷消息分开存（快捷消息是一条 200 字以内的口令，模板是多段说明）。
  */
+@SuppressLint("StaticFieldLeak")
 object LocalPrompts {
 
     const val MAX_COUNT = 50
@@ -32,6 +35,7 @@ object LocalPrompts {
 
     data class Prompt(val id: String, val title: String, val body: String)
 
+    // 只存 applicationContext（Application 生命周期，不存在 Activity 泄漏）；lint 只看字段类型，故在 object 上抑制。
     private var context: Context? = null
     private var cached: List<Prompt>? = null
 

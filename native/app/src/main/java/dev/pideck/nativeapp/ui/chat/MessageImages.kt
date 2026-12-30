@@ -5,6 +5,8 @@ import android.graphics.BitmapFactory
 import android.util.Base64
 import android.util.LruCache
 import androidx.compose.foundation.Image
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -51,11 +53,11 @@ private const val THUMB_MAX_PIXELS = 512
 /** 全屏查看时的解码上限（长边像素）。 */
 private const val FULL_MAX_PIXELS = 1600
 
-private object ThumbCache {
+private object ThumbCache : ThumbCacheLike {
     /** 键是 `长度:hashCode`，够区分不同图片，又不用拿整段 base64 当键。 */
     private val cache = object : LruCache<String, ImageBitmap>(24) {}
 
-    fun get(key: String): ImageBitmap? = cache.get(key)
+    override fun get(key: String): ImageBitmap? = cache.get(key)
 
     fun put(key: String, value: ImageBitmap) {
         cache.put(key, value)
@@ -73,12 +75,12 @@ private object ThumbCache {
  */
 private const val FULL_CACHE_BYTES = 24 * 1024 * 1024
 
-private object FullImageCache {
+private object FullImageCache : ThumbCacheLike {
     private val cache = object : LruCache<String, ImageBitmap>(FULL_CACHE_BYTES) {
         override fun sizeOf(key: String, value: ImageBitmap): Int = value.width * value.height * 4
     }
 
-    fun get(key: String): ImageBitmap? = cache.get(key)
+    override fun get(key: String): ImageBitmap? = cache.get(key)
 
     fun put(key: String, value: ImageBitmap) {
         cache.put(key, value)
@@ -147,11 +149,8 @@ private fun HistoryThumb(
     onClick: () -> Unit,
 ) {
     val key = ThumbCache.keyOf(image)
-    val bitmap by produceState(initialValue = ThumbCache.get(key), key) {
-        if (value == null) {
-            value = withContext(Dispatchers.IO) { decodeThumb(image.data, THUMB_MAX_PIXELS) }
-                ?.also { ThumbCache.put(key, it) }
-        }
+    val bitmap by rememberCachedImage(key) {
+        decodeThumb(image.data, THUMB_MAX_PIXELS)?.also { ThumbCache.put(key, it) }
     }
     val shape = RoundedCornerShape(10.dp)
     Box(
@@ -173,6 +172,32 @@ private fun HistoryThumb(
     }
 }
 
+/**
+ * 缓存的缩略图/大图：命中缓存直接给，没有就在 IO 线程解码一次，结果写回缓存。
+ * 用 [remember] + [LaunchedEffect] 而不是 produceState —— 后者在「命中缓存就不赋值」的分支上
+ * 会被 lint 判成 ProduceStateDoesNotAssignValue（实际语义没问题，但语义写直白更清楚）。
+ */
+@Composable
+private fun rememberCachedImage(
+    key: String,
+    cache: ThumbCacheLike = ThumbCache,
+    decode: () -> ImageBitmap?,
+): State<ImageBitmap?> {
+    val bitmap = remember(key) { mutableStateOf(cache.get(key)) }
+    LaunchedEffect(key) {
+        if (bitmap.value == null) {
+            val decoded = withContext(Dispatchers.IO) { decode() }
+            if (decoded != null) bitmap.value = decoded
+        }
+    }
+    return bitmap
+}
+
+/** 缩略图与大图缓存共用的最小接口（都基于 LruCache）。 */
+private interface ThumbCacheLike {
+    fun get(key: String): ImageBitmap?
+}
+
 /** 点开后的全屏查看：黑底 + Fit，点任意处关闭（不引入第三方的缩放组件）。 */
 @Composable
 private fun FullscreenImage(image: MessageImage, onDismiss: () -> Unit) {
@@ -189,11 +214,8 @@ private fun FullscreenImage(image: MessageImage, onDismiss: () -> Unit) {
             contentAlignment = Alignment.Center,
         ) {
             val key = ThumbCache.keyOf(image)
-            val bitmap by produceState(initialValue = FullImageCache.get(key), key) {
-                if (value == null) {
-                    value = withContext(Dispatchers.IO) { decodeThumb(image.data, FULL_MAX_PIXELS) }
-                        ?.also { FullImageCache.put(key, it) }
-                }
+            val bitmap by rememberCachedImage(key, cache = FullImageCache) {
+                decodeThumb(image.data, FULL_MAX_PIXELS)?.also { FullImageCache.put(key, it) }
             }
             bitmap?.let { loaded ->
                 Image(

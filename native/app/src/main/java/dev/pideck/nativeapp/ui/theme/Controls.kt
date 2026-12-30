@@ -201,7 +201,7 @@ fun SelectChip(
  * 文案不在这里拼 —— 统一由 `AgentBackend.badgeOf(backend, acpToolName)` 给。
  */
 @Composable
-fun BackendBadge(label: String, muted: Boolean = false, modifier: Modifier = Modifier) {
+fun BackendBadge(label: String, modifier: Modifier = Modifier, muted: Boolean = false) {
     val scheme = MaterialTheme.colorScheme
     Surface(
         color = if (muted) scheme.surfaceContainerHigh else scheme.primary.copy(alpha = 0.16f),

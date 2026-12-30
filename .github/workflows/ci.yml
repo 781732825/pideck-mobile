@@ -1,6 +1,6 @@
 name: CI
 
-# push / PR 的快速门禁：只对 native/（Kotlin + Compose 原生客户端）跑单测。
+# push / PR 的快速门禁：只对 native/（Kotlin + Compose 原生客户端）跑单测 + Lint。
 # 出包走 android-release.yml，别把两件事混在一个工作流里。
 #
 # 0.5.41 之前这里跑的是根 src/（① 代 TS 协议核心）与 app/（0.4.x WebView 壳）两个 job，
@@ -54,3 +54,9 @@ jobs:
       - name: 单元测试
         working-directory: native
         run: ./gradlew :app:testDebugUnitTest --no-daemon --console=plain
+
+      # lintRelease：0.5.80 起把 lint 纳入门禁（之前 4 errors 一直没人看，CI 也没跑）。
+      # 只跑 lintRelease，不跑 assemble——出包走 android-release.yml。
+      - name: Android Lint
+        working-directory: native
+        run: ./gradlew :app:lintRelease --no-daemon --console=plain

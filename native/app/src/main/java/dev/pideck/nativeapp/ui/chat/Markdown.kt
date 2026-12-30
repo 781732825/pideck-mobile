@@ -569,7 +569,7 @@ private fun TableRow(
                 text = cell,
                 align = aligns.getOrElse(index) { TableCellAlign.LEFT },
                 header = header,
-                cellModifier = if (scrollable) Modifier.width(150.dp) else Modifier.weight(1f),
+                modifier = if (scrollable) Modifier.width(150.dp) else Modifier.weight(1f),
             )
         }
     }
@@ -580,7 +580,7 @@ private fun TableCell(
     text: String,
     align: TableCellAlign,
     header: Boolean,
-    cellModifier: Modifier,
+    modifier: Modifier,
 ) {
     InlineText(
         text = text,
@@ -597,7 +597,7 @@ private fun TableCell(
         } else {
             MaterialTheme.colorScheme.onSurface
         },
-        modifier = cellModifier.padding(horizontal = 10.dp, vertical = 8.dp),
+        modifier = modifier.padding(horizontal = 10.dp, vertical = 8.dp),
     )
 }
 

@@ -1,5 +1,7 @@
 package dev.pideck.nativeapp.data
 
+import android.annotation.SuppressLint
+
 import android.content.Context
 
 /**
@@ -12,12 +14,14 @@ import android.content.Context
  * 所以结算一次就记一次，之后认的是这份记录 —— 与桌面端「本地结算缓存，会话切换/轮询时保持可用」同思路。
  * 只存数字，不存文本；按「会话 + 那条 assistant 消息」索引，上限 [LIMIT] 条。
  */
+@SuppressLint("StaticFieldLeak")
 object TurnStatsStore {
 
     private const val PREFS = "pideck_turn_stats"
     private const val KEY = "entries"
     private const val LIMIT = 120
 
+    // 只存 applicationContext（Application 生命周期，不存在 Activity 泄漏）；lint 只看字段类型，故在 object 上抑制。
     private var context: Context? = null
 
     /** key = `sessionId|messageId`；只放内存里，attach 时从磁盘补一次。 */

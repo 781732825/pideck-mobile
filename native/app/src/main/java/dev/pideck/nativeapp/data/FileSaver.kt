@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.annotation.RequiresApi
 import java.io.File
 
 /**
@@ -27,6 +28,7 @@ object FileSaver {
         }
     }
 
+    @RequiresApi(Build.VERSION_CODES.Q)
     private fun saveViaMediaStore(context: Context, fileName: String, mime: String, bytes: ByteArray): String {
         val resolver = context.contentResolver
         val values = ContentValues().apply {

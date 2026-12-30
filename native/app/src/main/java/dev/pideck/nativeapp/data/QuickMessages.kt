@@ -1,5 +1,7 @@
 package dev.pideck.nativeapp.data
 
+import android.annotation.SuppressLint
+
 import android.content.Context
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
@@ -19,6 +21,7 @@ import kotlinx.serialization.json.contentOrNull
  *
  * 上限与桌面端一致（30 条 / 每条 200 字），免得用户从桌面端抄过来时被截断。
  */
+@SuppressLint("StaticFieldLeak")
 object QuickMessages {
 
     const val MAX_COUNT = 30
@@ -35,6 +38,7 @@ object QuickMessages {
         "先别动手，说说你的方案",
     )
 
+    // 只存 applicationContext（Application 生命周期，不存在 Activity 泄漏）；lint 只看字段类型，故在 object 上抑制。
     private var context: Context? = null
     private var cached: List<String>? = null
 

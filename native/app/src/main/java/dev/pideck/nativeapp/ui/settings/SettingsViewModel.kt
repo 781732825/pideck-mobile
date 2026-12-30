@@ -3,6 +3,8 @@ package dev.pideck.nativeapp.ui.settings
 import dev.pideck.nativeapp.data.attempt
 import android.content.Context
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.SavedStateHandle
@@ -72,10 +74,10 @@ class SettingsViewModel @Inject constructor(
     var hostVersion by mutableStateOf<String?>(null)
         private set
 
-    var deviceCount by mutableStateOf(0)
+    var deviceCount by mutableIntStateOf(0)
         private set
 
-    var sessionCount by mutableStateOf(0)
+    var sessionCount by mutableIntStateOf(0)
         private set
 
     /** 上一次崩溃的栈（`filesDir/last-crash.txt`）；没有就是 null。声明须在 init 之前。 */
@@ -87,9 +89,9 @@ class SettingsViewModel @Inject constructor(
         private set
     var liveNotification by mutableStateOf(SyncPrefs.liveNotification)
         private set
-    var lastSyncAt by mutableStateOf(SyncPrefs.lastSyncAt.value)
+    var lastSyncAt by mutableLongStateOf(SyncPrefs.lastSyncAt.value)
         private set
-    var lastEventAt by mutableStateOf(SyncPrefs.lastEventAt.value)
+    var lastEventAt by mutableLongStateOf(SyncPrefs.lastEventAt.value)
         private set
     var sseConnected by mutableStateOf(SyncPrefs.sseConnected.value)
         private set

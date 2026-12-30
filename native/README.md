@@ -4,14 +4,14 @@
 为什么从 WebView 壳迁到全原生；0.4.x 的 Capacitor 壳（`app/`）与更早的 TypeScript 协议核心（`src/`、
 `tests/`）已在 0.5.41 从 master 删除，完整内容留在分支 `archive/webview-shell`。
 
-版本 0.5.76 / `versionCode 576`，包名 `top.caoayu.pideck`，Kotlin 2.0 + Jetpack Compose。
+版本 0.5.80 / `versionCode 580`，包名 `top.caoayu.pideck`，Kotlin 2.0 + Jetpack Compose。
 
 ## 工程结构
 
 - 自己一套 Gradle 工程，版本自己锁（Kotlin 2.0.21 / AGP 8.7.3 / Compose BOM 2024.12.01 / Hilt 2.52）；
 - 分层：`data/`（模型 + HTTP/SSE + 解析）、`ui/`（chat / home / sessions / devices / settings / pairing）、
   `watch/`（前台服务 + 通知）、`di/`（Hilt）；
-- 测试全在 `app/src/test/`，457 条纯 JVM 单测（解析、分帧、分组、行索引、统计口径），无 Compose 测试。
+- 测试全在 `app/src/test/`，483 条纯 JVM 单测（解析、分帧、分组、行索引、统计口径），无 Compose 测试。
 
 ## 构建
 
@@ -37,7 +37,8 @@ cd native
 | 聊天页 | `app/src/main/java/dev/pideck/nativeapp/ui/chat/` | 时间线（Markdown / GFM 表格 / 代码高亮 / 思考块 / 过程组 / 工具卡 / 图片）、Composer、回合统计行、历史跳转 |
 | 侧栏 | `app/src/main/java/dev/pideck/nativeapp/ui/chat/SessionDrawer.kt` | 三枚可拖动的分段（活动 / 聊天 / 项目） |
 | 设置 | `app/src/main/java/dev/pideck/nativeapp/ui/settings/` | 技能与扩展开关、诊断（崩溃栈）、外观、通知 |
-| 后台 | `app/src/main/java/dev/pideck/nativeapp/watch/RunWatchService.kt` | 多设备 `dataSync` 前台服务 + 跑完通知（点通知直达会话） |
+| 后台 | `app/src/main/java/dev/pideck/nativeapp/watch/LiveSyncService.kt` | 多设备 `dataSync` 前台服务：实时同步（SSE）/ 省电通知（12s 轮询）双模式 + 各类状态通知（点通知直达会话）+ 6h/24h 超时降级 |
+| 后台兜底 | `app/src/main/java/dev/pideck/nativeapp/watch/RunWatchService.kt` | 省电通知模式轮询服务；同样用 `SyncHealth` / 设置诊断 |
 
 ## 一些约定
 
@@ -51,7 +52,7 @@ cd native
 
 | 位置 | 做什么 | 走哪个接口 |
 |---|---|---|
-| 顶栏溢出菜单 | 导出会话 HTML，存到「下载/PiDeck」（Android 10+ 走 MediaStore，不需要存储权限） | `GET /api/sessions/:id/export-html` |
+| 顶栏溢出菜单 | 导出会话 HTML，存到「下载/PiDeck」（Android 10+ 走 MediaStore；Android 8/9 会先申请 `WRITE_EXTERNAL_STORAGE`） | `GET /api/sessions/:id/export-html` |
 | 顶栏溢出菜单 | **权限位按后端分发**：pi 会话显示「安全等级」（关闭 / 标准 / 严格 + 自定义等级，可切「跟随全局默认」）；dsh 会话显示「权限预设」：只读 / 工作区可写 / 完全访问 | pi：`POST /api/sessions/:id/security-level`；dsh：`POST runtime/permission` + 写回会话记录 |
 | 顶栏溢出菜单 / 顶栏胶囊 | 上下文用量（百分比环的等价物）+ 立即压缩，可带「保留什么」的提示词 | `POST runtime/state`、`POST runtime/compact` |
 | 输入框打 `@` | 递归扫工作区后补全路径（跳过 .git / node_modules / build 等，上限 90 个目录、3000 个文件），支持子序列模糊匹配；目录补尾斜杠 `@src/`，含空格写成 `@"my file.kt"` | `GET /api/files?dir=` 逐目录广度优先 |

@@ -356,9 +356,9 @@ internal fun DrawerActivePane(
     currentSessionId: String,
     onPickSession: (String) -> Unit,
     onLongClickSession: (Session) -> Unit,
+    modifier: Modifier = Modifier,
     onPollRuntimes: () -> Unit = {},
     acpTools: List<AcpTool>? = null,
-    modifier: Modifier = Modifier,
 ) {
     // 运行态是「别处也在变」的东西：抽屉开着、别的机器/桌面端在跑的时候必须自己问。
     // 每 5 秒拉一次 `/api/sessions/runtimes`（约 3KB），离开这一段就自动停（LaunchedEffect 随组合注销）。
@@ -521,10 +521,10 @@ private fun ActiveSessionRow(
     session: Session,
     deviceId: String,
     current: Boolean,
-    acpToolName: String? = null,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
+    acpToolName: String? = null,
 ) {
     val background =
         if (current) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f) else Color.Transparent

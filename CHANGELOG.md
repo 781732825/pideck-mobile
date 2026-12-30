@@ -1,3 +1,14 @@
+## 0.5.80 — 2026-12-30
+
+工程体检：Lint 清零并接入 CI、修 Android 8/9 导出、文档和版本号对账
+
+- **Lint 4 errors → 0**：`FileSaver.saveViaMediaStore` 补 `@RequiresApi(Q)`；`themes.xml` 的 `windowLayoutInDisplayCutoutMode` 标 `tools:targetApi="27"`；`MessageImages` 两处 `produceState` 改为 `remember` + `LaunchedEffect` 的 `rememberCachedImage`（命中缓存不赋值，lint 误报 `ProduceStateDoesNotAssignValue`）。
+- **lint 接入 CI**：`.github/workflows/ci.yml` 在单测后加 `:app:lintRelease`；同时清掉 21 条警告（`BackendBadge` / `ComposerSuggest` / `DrawerActivePane` / `Markdown` 的 `ModifierParameter` 参数顺序、`Notifications` 里 minSdk 26 下恒假的 SDK 判断、`MainActivity` 的 `POST_NOTIFICATIONS` SDK 守卫、`SettingsViewModel` 的 `mutableIntStateOf`/`mutableLongStateOf`、4 个 `object` 的 `StaticFieldLeak` 抑制并注明只存 `applicationContext`、`mipmap-anydpi-v26` 并到 `mipmap-anydpi`、自适应图标补 `monochrome`、删未用的 `brand` 颜色）。
+- **Android 8/9 导出 HTML 可用**：`AndroidManifest.xml` 补 `WRITE_EXTERNAL_STORAGE`（`maxSdkVersion="28"`），顶栏「导出会话 HTML」在 8/9 先申请权限再导出（10+ 仍走 MediaStore 不需要权限）。
+- **备份规则显式化**：`allowBackup="false"` 之外补 `dataExtractionRules` / `fullBackupContent`（Android 12+ 与 11 以下都不备份令牌、设备清单、草稿）。
+- 删掉未使用的 `coil-compose` / `coil-network-okhttp` 依赖（所有图片都走自带的 `MessageImages` 解码与 LRU 缓存，全仓库无 coil 引用）。
+- README / `native/README.md` 的版本号、单测数（483）、模块表与能力表同步到 0.5.80。
+
 ## 0.5.79 — 2026-11-30
 
 适配基线 0.13.2 → 0.14.1

@@ -41,6 +41,11 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.clickable
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.ui.draw.clip
@@ -390,6 +395,25 @@ fun ChatScreen(
         ActivityResultContracts.GetMultipleContents(),
     ) { uris -> viewModel.addImages(uris) }
 
+    // Android 8/9 导出 HTML 需要写公共下载目录的权限（10+ 走 MediaStore 不需要）；
+    // 先申请，拿到就接着导出。
+    val context = LocalContext.current
+    val storagePermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) viewModel.exportHtml() else scope.launch { snackbar.showSnackbar("没有存储权限，导出不了") }
+    }
+    val requestExport: () -> Unit = {
+        val needPermission = Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+            PackageManager.PERMISSION_GRANTED
+        if (needPermission) {
+            storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            viewModel.exportHtml()
+        }
+    }
+
     /**
      * 真正「发出去」的那一步：输入框的发送键与快捷消息的「直接发送」共用。
      *
@@ -565,7 +589,7 @@ fun ChatScreen(
                                 enabled = !viewModel.exportBusy,
                                 onClick = {
                                     overlays.more = false
-                                    viewModel.exportHtml()
+                                    requestExport()
                                 },
                             )
                             DropdownMenuItem(
