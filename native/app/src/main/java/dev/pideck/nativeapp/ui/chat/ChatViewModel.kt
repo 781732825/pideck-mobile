@@ -241,6 +241,13 @@ class ChatViewModel @Inject constructor(
     internal var historyTotal: Int = 0
         private set
 
+    /** 最近一次 refresh 拿到的服务端页数（窗口合并的「是否倒退」比较基准）。 */
+    internal var lastPageSize: Int = 0
+        private set
+
+    /** 收尾补拉的一次性强制通道：绕过 shouldSkip，确保落盘消息一定合并进窗口。 */
+    private var forceNextHistoryRefresh = false
+
     /** 最近一次 refresh 是否真的替换了窗口（测试与诊断用）。 */
     internal var skippedRedundantRefresh: Int = 0
         private set
@@ -274,6 +281,8 @@ class ChatViewModel @Inject constructor(
 
     /** 已经算过统计的那条 assistant 消息（id），避免每次重拉历史都把秒表重算一遍。 */
     private var statsForMessageId: String? = null
+    /** 本轮开始时刻（界面「运行中」状态条计已用时）。 */
+    internal val turnStartedAtState: Long get() = turnStartedAt
     private var turnStartedAt = 0L
     private var turnRequestSentAt = 0L
     private var turnFirstTextAt = 0L
@@ -1488,6 +1497,7 @@ class ChatViewModel @Inject constructor(
                                 live = null
                                 // 收尾帧比落盘早一点点，等一下再以磁盘为准对齐（只拉一次，不重复全量重拉）。
                                 delay(400)
+                                forceNextHistoryRefresh = true
                                 refreshHistory()
                             }
                         }
@@ -1832,6 +1842,7 @@ class ChatViewModel @Inject constructor(
     private fun resetHistoryWindow() {
         items = emptyList()
         historyTotal = 0
+        lastPageSize = 0
         before = null
         hasOlder = false
         historyWindowGeneration += 1
@@ -1849,7 +1860,11 @@ class ChatViewModel @Inject constructor(
      * `send()` 的 finally 要在 `NonCancellable` 里补拉，那时 `viewModelScope` 可能已经被取消 ——
      * 再走 `viewModelScope.launch` 版本等于什么都没做（注释承诺的收尾从未执行）。
      */
-    private suspend fun refreshHistoryNow(seq: Int, generation: Int = historyWindowGeneration) {
+    private suspend fun refreshHistoryNow(
+        seq: Int,
+        generation: Int = historyWindowGeneration,
+        force: Boolean = false,
+    ) {
         // 设备被删 / 令牌读不出来时不能就这么早退：loading 初值是 true，
         // 早退的结果是聊天页永远停在「正在读取消息…」，连个错误都没有。
         val target = device ?: run {
@@ -1857,6 +1872,8 @@ class ChatViewModel @Inject constructor(
             error = "设备已不存在，回设备页重新添加"
             return
         }
+        val forceMerge = force || forceNextHistoryRefresh
+        forceNextHistoryRefresh = false
         if (items.isEmpty()) loading = true
         if (seq == historyRefreshSeq && items.isEmpty()) error = null
         try {
@@ -1864,23 +1881,31 @@ class ChatViewModel @Inject constructor(
             if (seq != historyRefreshSeq || generation != historyWindowGeneration) return
             unavailable = page.unavailable
             val incoming = page.messages.toTimelineItems()
+            // 流式判据只看「屏幕上确实有未完成的实时气泡」：sending 在本端收尾补拉时仍为 true，
+            // 拿它判断会把刚落盘的最终消息整页跳过（表现：发完消息只剩最后一条自己发的），
+            // 而别处发起的流式（live?.finished == false）仍需保护。
+            val hasLiveBubble = live?.finished == false
             val skip = HistoryWindow.shouldSkip(
                 existing = items,
                 incoming = incoming,
                 total = page.total,
                 previousTotal = historyTotal,
-                streaming = streaming,
+                streaming = hasLiveBubble,
                 hasOlder = hasOlder,
+                previousPageSize = lastPageSize,
+                force = forceMerge,
             )
             if (skip) {
                 skippedRedundantRefresh += 1
                 historyTotal = maxOf(historyTotal, page.total)
+                lastPageSize = maxOf(lastPageSize, incoming.size)
                 before = page.nextBefore
                 hasOlder = page.nextBefore != null && items.isNotEmpty()
                 return
             }
             items = HistoryWindow.mergeLatest(items, incoming, historyWindowCap)
             historyTotal = maxOf(historyTotal, page.total)
+            lastPageSize = incoming.size
             // 整页替换会把「刚发出去、还没落盘」的本地气泡一起抹掉（表现：发出去一行字又消失）。
             // 已经出现在这一页里的（按文本尾巴对账）交给真实记录，其余继续留着等落盘。
             val landed = page.messages.filter { it.role == "user" }
@@ -2161,6 +2186,7 @@ class ChatViewModel @Inject constructor(
                     // 那时 refreshHistory() 之后那句 delay(600) 会立刻抛 CancellationException，
                     // 于是「补拉落盘消息」这条最需要跑的路永远跑不到（统计行停在 — 上）。
                     withContext(NonCancellable) {
+                        forceNextHistoryRefresh = true
                         refreshHistoryNow(++historyRefreshSeq)
                     }
                     // 结算完再放开「发送」：提前置 false 时用户下一条一按 resetTurnClock

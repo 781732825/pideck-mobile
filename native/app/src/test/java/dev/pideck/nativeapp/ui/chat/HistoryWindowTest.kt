@@ -50,6 +50,21 @@ class HistoryWindowTest {
     }
 
     @Test
+    fun shouldSkip强制合并不被流式或长度判据拦截() {
+        assertFalse(
+            HistoryWindow.shouldSkip(
+                existing = listOf(user("m1"), user("m2")),
+                incoming = listOf(user("m2"), user("m3")),
+                total = 10,
+                previousTotal = 10,
+                streaming = true,
+                hasOlder = false,
+                force = true,
+            ),
+        )
+    }
+
+    @Test
     fun shouldSkip已翻出更早页但无交集时跳过() {
         assertFalse(
             HistoryWindow.shouldSkip(
@@ -83,6 +98,19 @@ class HistoryWindowTest {
                 previousTotal = 3,
                 streaming = false,
                 hasOlder = false,
+                previousPageSize = 3,
+            ),
+        )
+        // 300 条窗口里只有最新一页 2 条响应，不应拿整个窗口长度误判为旧快照
+        assertFalse(
+            HistoryWindow.shouldSkip(
+                existing = listOf(user("m1"), user("m2"), user("m3"), user("m4")),
+                incoming = listOf(user("m3"), user("m4")),
+                total = 4,
+                previousTotal = 4,
+                streaming = false,
+                hasOlder = false,
+                previousPageSize = 2,
             ),
         )
         assertFalse(

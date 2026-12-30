@@ -42,9 +42,12 @@ internal object HistoryWindow {
 
     /**
      * 该不该忽略这次刷新（网页版同款保守判断）：
-     * - 正在流式输出时，历史落盘可能滞后，别用旧快照盖掉实时内容；
+     * - 屏幕上确实有未完成的实时气泡时，历史落盘可能滞后，别用旧快照盖掉实时内容；
+     *   （注意：不能拿 calling 方的 `sending` 当流式判据 —— `send()` 的收尾补拉发生在
+     *   `sending = false` 之前，拿它判断会把最关键的落盘消息整页拦掉。）
      * - 已翻出更早历史、但这次响应和当前窗口没有交集，说明不是同一段窗口，别硬拼；
-     * - 响应比本地更短且 total 没有前进，说明是旧快照。
+     * - 响应比上次最新页更短且 total 没有前进，说明是旧快照。
+     *   （不能拿整个 300 条窗口比长度：首屏 pageSize=1 的最新页几乎永远比窗口短，会误拦。）
      */
     fun shouldSkip(
         existing: List<TimelineItem>,
@@ -53,14 +56,19 @@ internal object HistoryWindow {
         previousTotal: Int,
         streaming: Boolean,
         hasOlder: Boolean,
+        previousPageSize: Int = 0,
+        force: Boolean = false,
     ): Boolean {
+        if (force) return false
         if (existing.isEmpty() || incoming.isEmpty()) return false
         if (streaming) return true
         val existingKeys = existing.mapTo(HashSet()) { it.key }
         val overlap = incoming.count { it.key in existingKeys }
         if (hasOlder && overlap == 0) return true
         val serverKeys = incoming.filter { !it.key.startsWith("local-") }
-        if (serverKeys.size < existing.count { !it.key.startsWith("local-") } && total <= previousTotal) return true
+        val baseline = if (previousPageSize > 0) previousPageSize
+        else existing.count { !it.key.startsWith("local-") }
+        if (serverKeys.size < baseline && total <= previousTotal) return true
         return false
     }
 

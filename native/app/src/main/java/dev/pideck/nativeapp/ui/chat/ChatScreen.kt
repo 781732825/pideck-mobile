@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.OpenInFull
@@ -162,6 +163,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import dev.pideck.nativeapp.data.BusySendMode
 import dev.pideck.nativeapp.data.ComposerMode
 import dev.pideck.nativeapp.data.defaultTranslateTarget
+import dev.pideck.nativeapp.data.ReplySnapshot
 import dev.pideck.nativeapp.data.TurnStats
 import dev.pideck.nativeapp.data.formatTurnStats
 import dev.pideck.nativeapp.data.TimelineItem
@@ -746,7 +748,52 @@ fun ChatScreen(
                         onClose = { viewModel.closeParallelAsk() },
                     )
                 }
+                // 轻量「运行中」状态条：阶段 + 已用时 + 首字 + 工具数 + 呼吸灯，常驻在统计行上方。
+                // 只在真的有实时输出时出现，不挤占非流式时的输入区。
+                if (viewModel.streaming) {
+                    RunningStatusLine(
+                        stage = runningStage(viewModel.live),
+                        startedAt = viewModel.turnStartedAtState,
+                        ttftMs = viewModel.turnStats?.ttftMs,
+                        toolCount = runningToolCount(viewModel.live),
+                        note = viewModel.actionNote,
+                    )
+                }
                 TurnStatsLine(stats = viewModel.turnStats, streaming = viewModel.streaming)
+                // 切回前台的轻量同步提示条：后台有事件/暂停过一轮时显示一次，不闪空态。
+                // 只在「已回到前台」这条提示上常驻，其余一次性 toast 走 eventFlow，不在此重复。
+                viewModel.actionNote?.takeIf {
+                    !viewModel.streaming && it.contains("已回到前台")
+                }?.let { note ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 2.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.Filled.Sync,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = note,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
                 }
                 // 计划模式固定操作栏：执行/退出始终固定在底部，不随提示区滚动，也不被键盘挤出。
                 if (viewModel.composerMode == ComposerMode.Plan) {
@@ -840,10 +887,7 @@ fun ChatScreen(
                 .padding(inner),
         ) {
             when {
-                viewModel.loading -> CircularProgressIndicator(
-                    modifier = Modifier.align(Alignment.Center),
-                    strokeWidth = 2.dp,
-                )
+                viewModel.loading && rows.isEmpty() -> HistorySkeleton()
 
                 rows.isEmpty() -> Column(
                     modifier = Modifier
@@ -2172,6 +2216,129 @@ private fun BusySendPicker(
         }
     }
 }
+
+/**
+ * 进入会话时的分块骨架屏：保留标题与会话上下文，不再用全屏转圈制造「卡住了」的错觉。
+ * 与真实消息同宽的气泡块自底向上排布，拉到最新一页后平滑替换。
+ */
+@Composable
+private fun HistorySkeleton() {
+    val shimmer = rememberInfiniteTransition(label = "historySkeleton").animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.75f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "historySkeletonAlpha",
+    )
+    val tint = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = shimmer.value)
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Spacer(Modifier.weight(1f))
+        listOf(0.55f, 0.88f, 0.42f, 0.76f).forEach { width ->
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(width)
+                    .height(if (width > 0.7f) 76.dp else 42.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(tint),
+            )
+        }
+        Spacer(Modifier.height(24.dp))
+        Text(
+            text = "正在加载最近的消息…",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.align(Alignment.CenterHorizontally),
+        )
+    }
+}
+
+/**
+ * 轻量「运行中」状态条：阶段 + 已用时 + 首字 + 工具数 + 呼吸灯。
+ * 占一行、不挡输入；阶段从实时快照推导（思考 / 工具 / 生成正文 / 等待宿主）。
+ */
+@Composable
+private fun RunningStatusLine(
+    stage: String,
+    startedAt: Long,
+    ttftMs: Long?,
+    toolCount: Int,
+    note: String?,
+) {
+    val pulse = rememberInfiniteTransition(label = "runningPulse").animateFloat(
+        initialValue = 0.45f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1100, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "runningPulseAlpha",
+    )
+    val elapsed = if (startedAt > 0L) (System.currentTimeMillis() - startedAt).coerceAtLeast(0L) else 0L
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = scheme.primaryContainer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 2.dp),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(scheme.primary.copy(alpha = pulse.value)),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = note?.takeIf { it.contains("还在跑") } ?: stage,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.onPrimaryContainer,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            val parts = buildList {
+                if (elapsed > 0L) add(formatRunningElapsed(elapsed))
+                if (ttftMs != null && ttftMs > 0L) add("首字 ${formatRunningElapsed(ttftMs)}")
+                if (toolCount > 0) add("工具 $toolCount")
+            }
+            if (parts.isNotEmpty()) {
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = parts.joinToString(" · "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onPrimaryContainer.copy(alpha = 0.8f),
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+private fun runningStage(live: ReplySnapshot?): String = when {
+    live == null -> "等待宿主响应…"
+    live.text.isNotBlank() -> "生成正文…"
+    live.tools.isNotEmpty() -> "执行工具…"
+    live.reasoning.isNotBlank() -> "思考中…"
+    else -> "运行中…"
+}
+
+private fun runningToolCount(live: ReplySnapshot?): Int = live?.tools?.size ?: 0
+
+private fun formatRunningElapsed(ms: Long): String =
+    if (ms < 1_000L) "${ms}ms" else String.format(java.util.Locale.ROOT, "%.1fs", ms / 1000.0)
 
 /**
  * 一轮回复的统计行（桌面端 `ComposerStatsLine` 的移动版）：首字等待 · 两档 tok/s · 缓存命中。
