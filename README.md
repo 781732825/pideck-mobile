@@ -25,7 +25,8 @@ cd native
 
 需要 JDK 21 + Android SDK（`native/local.properties` 写 `sdk.dir`，不入库）。
 
-逐版改了什么见 [CHANGELOG.md](CHANGELOG.md)（0.5.0 起每一版的完整记录）。
+逐版改了什么见 [CHANGELOG.md](CHANGELOG.md)（0.5.0 起每一版的完整记录）；
+从 2026-10-28 第一行提交到现在的全程演进、阶段划分与优化记录见 [HISTORY.md](HISTORY.md)。
 
 ---
 
