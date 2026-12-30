@@ -79,9 +79,12 @@ class ChatViewModelTest {
 
     /** 记录所有运行时命令，用来断言「停止走的是 abort」。 */
     private open class RecordingApi(
-        private val page: suspend () -> SessionMessagePage,
+        private val page: suspend (before: Long?) -> SessionMessagePage,
     ) : FakePideckApi() {
         val commands = mutableListOf<String>()
+
+        /** 每次 messagesPage 的 (pageSize, before)，用来断言首屏与翻页都只取 1 轮。 */
+        val pageRequests = mutableListOf<Pair<Int, Long?>>()
 
         override suspend fun messagesPage(
             device: Device,
@@ -89,7 +92,10 @@ class ChatViewModelTest {
             sessionId: String,
             pageSize: Int,
             before: Long?,
-        ): SessionMessagePage = page()
+        ): SessionMessagePage {
+            pageRequests += pageSize to before
+            return page(before)
+        }
 
         override fun sessionStream(device: Device, token: String?, sessionId: String): Flow<SseFrame> =
             emptyFlow()
@@ -135,7 +141,7 @@ class ChatViewModelTest {
     @Test
     fun `init loads history and remembers the stop point`() {
         val platform = FakePlatformActions()
-        val vm = viewModel(RecordingApi { history }, platform)
+        val vm = viewModel(RecordingApi { _ -> history }, platform)
         tick()
 
         assertEquals(2, vm.items.size)
@@ -148,7 +154,7 @@ class ChatViewModelTest {
 
     @Test
     fun `history failure shows an error instead of an empty thread`() {
-        val api = RecordingApi { throw PideckException(code = 500, message = "boom") }
+        val api = RecordingApi { _ -> throw PideckException(code = 500, message = "boom") }
         val vm = viewModel(api)
         tick()
 
@@ -172,7 +178,7 @@ class ChatViewModelTest {
                 ),
             ),
         )
-        val api = RecordingApi { history }
+        val api = RecordingApi { _ -> history }
         val vm = viewModel(api, store = store)
         tick()
 
@@ -185,7 +191,7 @@ class ChatViewModelTest {
 
     @Test
     fun `stop without a runtime sends nothing`() {
-        val api = RecordingApi { history }
+        val api = RecordingApi { _ -> history }
         val vm = viewModel(api)
         tick()
 
@@ -198,7 +204,7 @@ class ChatViewModelTest {
     @Test
     fun `busy send mode is persisted`() {
         val platform = FakePlatformActions()
-        val vm = viewModel(RecordingApi { history }, platform)
+        val vm = viewModel(RecordingApi { _ -> history }, platform)
         tick()
 
         vm.rememberBusySendMode(BusySendMode.FOLLOW_UP)
@@ -206,5 +212,47 @@ class ChatViewModelTest {
 
         assertEquals(BusySendMode.FOLLOW_UP, platform.savedBusyMode)
         assertEquals(BusySendMode.FOLLOW_UP, vm.busySendMode)
+    }
+
+    @Test
+    fun `history first page asks for a single round`() {
+        val api = RecordingApi { _ -> history }
+        viewModel(api)
+        tick()
+
+        // 宿主 pageSize 按用户轮次截断，传 40 会一次拉回十几 MB；首屏只要 1 轮。
+        assertEquals(listOf(1 to null), api.pageRequests)
+    }
+
+    @Test
+    fun `loadOlder also asks for a single round and passes the cursor`() {
+        val first = SessionMessagePage(
+            messages = listOf(
+                ChatMessage(id = "m3", role = "user", text = "第三问", timestamp = 30L),
+                ChatMessage(id = "m4", role = "assistant", text = "第三答", timestamp = 40L),
+            ),
+            total = 6,
+            nextBefore = 1234L,
+        )
+        val older = SessionMessagePage(
+            messages = listOf(
+                ChatMessage(id = "m1", role = "user", text = "第一问", timestamp = 10L),
+                ChatMessage(id = "m2", role = "assistant", text = "第一答", timestamp = 20L),
+            ),
+            total = 6,
+            nextBefore = 567L,
+        )
+        val api = RecordingApi { before -> if (before == null) first else older }
+        val vm = viewModel(api)
+        tick()
+
+        assertTrue("首屏之后应该还能往前翻", vm.hasOlder)
+        vm.loadOlder()
+        tick()
+
+        assertEquals(listOf(1 to null, 1 to 1234L), api.pageRequests)
+        // 翻出来的更早消息接在当前窗口前面，而不是把窗口整段换掉
+        assertEquals(listOf("msg-m1", "msg-m2", "msg-m3", "msg-m4"), vm.items.map { it.key })
+        assertTrue("还有更早的页就该继续留着翻页按钮", vm.hasOlder)
     }
 }

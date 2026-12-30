@@ -56,6 +56,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.pideck.nativeapp.data.AuthNotice
 import dev.pideck.nativeapp.data.Device
+import dev.pideck.nativeapp.data.cleartextHintFor
 import dev.pideck.nativeapp.ui.theme.AppButton
 import dev.pideck.nativeapp.ui.theme.AppButtonStyle
 import dev.pideck.nativeapp.ui.theme.AppIconButton
@@ -316,6 +317,15 @@ private fun AddDeviceDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                val cleartextHint = cleartextHintFor(link)
+                if (cleartextHint != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        cleartextHint,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.outline,
+                    )
+                }
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = token,

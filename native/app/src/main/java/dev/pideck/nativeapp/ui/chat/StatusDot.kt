@@ -19,6 +19,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.pideck.nativeapp.data.SessionActivity
@@ -47,16 +49,35 @@ private fun colorOf(status: SessionActivity.Status): Color = when (status) {
  *
  * 动画只在「运行中」这一个组合项里创建，其它状态是静态绘制，列表滚出屏幕就停。
  */
+/**
+ * 状态灯对读屏（TalkBack）的唯一出口：灯本身是 Canvas 画的，没有文字可读，
+ * 不带描述时「这个会话在不在跑」对读屏用户等于不存在。
+ * 旁边已经有状态文字的地方（聊天页顶栏、首页总览卡）传 `contentDescription = null`，避免重复念一遍。
+ */
+internal fun statusLabel(status: SessionActivity.Status): String = when (status) {
+    SessionActivity.Status.Running -> "运行中"
+    SessionActivity.Status.Waiting -> "等待回答"
+    SessionActivity.Status.Done -> "已完成"
+    SessionActivity.Status.Failed -> "失败"
+    SessionActivity.Status.Idle -> "空闲"
+}
+
 @Composable
 fun StatusDot(
     status: SessionActivity.Status,
     modifier: Modifier = Modifier,
     slot: Dp = 14.dp,
+    contentDescription: String? = statusLabel(status),
 ) {
     val idleColor = MaterialTheme.colorScheme.outlineVariant
     val color = colorOf(status).takeIf { it != Color.Unspecified } ?: idleColor
+    val described = if (contentDescription != null) {
+        modifier.semantics { this.contentDescription = contentDescription }
+    } else {
+        modifier
+    }
 
-    Box(modifier = modifier.size(slot), contentAlignment = Alignment.Center) {
+    Box(modifier = described.size(slot), contentAlignment = Alignment.Center) {
         if (status == SessionActivity.Status.Running) {
             val transition = rememberInfiniteTransition(label = "status-spinner")
             val angle by transition.animateFloat(

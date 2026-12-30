@@ -55,6 +55,7 @@ import dev.pideck.nativeapp.ui.theme.AppButtonStyle
 import dev.pideck.nativeapp.ui.theme.AppIconButton
 import dev.pideck.nativeapp.ui.theme.SelectChip
 import dev.pideck.nativeapp.data.HostCompat
+import dev.pideck.nativeapp.data.cleartextHintFor
 import dev.pideck.nativeapp.data.SyncHealth
 import dev.pideck.nativeapp.data.ThemeMode
 import dev.pideck.nativeapp.data.UpdateCheck
@@ -252,6 +253,14 @@ fun SettingsScreen(
             Spacer(Modifier.height(12.dp))
             SectionTitle("连接")
             InfoRow("地址", viewModel.device?.baseUrl ?: "还没配对设备")
+            cleartextHintFor(viewModel.device?.baseUrl)?.let { hint ->
+                Text(
+                    hint,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.outline,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                )
+            }
             InfoRow("桌面端版本", viewModel.hostVersion ?: "未知（回会话列表刷新一次）")
             HostCompat.hint(viewModel.hostVersion)?.let { hint ->
                 Text(

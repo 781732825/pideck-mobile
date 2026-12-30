@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  明文（http）策略显式化。
+
+  为什么 base-config 仍然允许明文：
+  - 设备地址是用户自己填的：局域网里的 http://192.168.x.x:8765，或走隧道/反代的 https 公网地址，
+    客户端无法预知主机名（network config 只支持按域名列白名单，不支持按网段）。
+  - 收紧成 cleartextTrafficPermitted="false" 会让现有「http + 端口」用户直接连不上。
+
+  所以这里只做一件事：把策略写进本文件（可审计、可评审），不再依赖 Manifest 里那个
+  语义含糊的 android:usesCleartextTraffic="true"。同时 App 内对 http 地址给出明文提示
+  （添加设备弹窗 / 设置页连接区块），引导公网场景改用 https。
+-->
+<network-security-config xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <base-config
+        cleartextTrafficPermitted="true"
+        tools:ignore="InsecureBaseConfiguration">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

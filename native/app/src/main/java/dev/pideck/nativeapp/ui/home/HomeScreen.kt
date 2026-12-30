@@ -576,12 +576,16 @@ private fun RuntimeSummaryCard(deviceId: String, onOpenSessions: () -> Unit) {
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            StatusDot(status = when {
-                summary.running > 0 -> SessionActivity.Status.Running
-                summary.waiting > 0 -> SessionActivity.Status.Waiting
-                summary.failed > 0 -> SessionActivity.Status.Failed
-                else -> SessionActivity.Status.Idle
-            })
+            StatusDot(
+                status = when {
+                    summary.running > 0 -> SessionActivity.Status.Running
+                    summary.waiting > 0 -> SessionActivity.Status.Waiting
+                    summary.failed > 0 -> SessionActivity.Status.Failed
+                    else -> SessionActivity.Status.Idle
+                },
+                // 旁边就是「N 运行中 · M 待回答」文案，灯不再重复念一遍
+                contentDescription = null,
+            )
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(

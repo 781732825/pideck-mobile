@@ -9,7 +9,10 @@
 - 删掉未使用的 `coil-compose` / `coil-network-okhttp` 依赖（所有图片都走自带的 `MessageImages` 解码与 LRU 缓存，全仓库无 coil 引用）。
 - **release 开 R8**（`isMinifyEnabled = true` + `isShrinkResources = true`），APK 15.5MB → 3.28MB（解压 52.8MB → 5.6MB，三个 dex 51MB → 单个 4.7MB）；`proguard-rules.pro` 补 `androidx.security.crypto`/Tink 引用的 errorprone 注解 `-dontwarn`，其余交给 kotlinx.serialization / OkHttp / Hilt 自带规则；核对 `seeds.txt` 中 35 个 `@Serializable` 类的 `$$serializer` 全部保留。
 - **HostCompat 基线 0.14.1 → 0.16.0**：补 0.14.1→0.16.0 对账说明（runtime `activity` 阶段、`BUSY_STATUSES` 含 `starting/pending/waiting`、网页版新增接口已接入），`HostCompatTest` 同步新基线。
-- README / `native/README.md` 的版本号、单测数（483）、模块表与能力表同步到 0.5.80。
+- README / `native/README.md` 的版本号、单测数、模块表与能力表同步到 0.5.80（单测最终 495 条）。
+- **明文策略显式化**：`AndroidManifest.xml` 的 `usesCleartextTraffic="true"` 换成 `res/xml/network_security_config.xml`（`base-config cleartextTrafficPermitted` + 系统 CA）；配对页与设置页遇到 `http://` 地址给一行「只建议可信局域网、公网请用 https」提示（`data/CleartextHint.kt`）。设备地址是用户任意填的 http 主机，没法按域名/IP 白名单收紧，所以只做策略显式化 + 提示。
+- **拆大文件**：`ChatScreen.kt` 3039 行 → `ChatScreen.kt`（页面主体）+ `ChatMessageParts.kt`（用户/助手气泡、思考卡、过程组、工具卡）+ `ChatComposerParts.kt`（Composer、状态行、骨架屏、统计行）；`ChatViewModel.kt` 2644 → 拆出 `ChatCompatController.kt`（网页版兼容 13 个接口的代理）与 `ChatAttachmentController.kt`（图片附件）；`PideckApi.kt` 1078 → `PideckApi.kt`（接口 + 顶层 helper）+ `OkHttpPideckApi.kt` + `PideckCompatEndpoints.kt`（13 个兼容实现）。
+- **无障碍与回归守卫**：状态灯补读屏描述（`statusLabel`：运行中/等待回答/已完成/失败/空闲；旁边已有文字的地方传 `null` 不重复念）；停止按钮补「停止当前任务」；新增 `StatusDotTest` / `UiRegressionGuardTest`（底部栏 360dp 上限 + 可滚、审批卡 ModalBottomSheet、计划操作栏固定、首屏/翻页 `pageSize = 1`、send 收尾强制合并），`ChatViewModelTest` 增首屏与 `loadOlder` 的 `pageSize=1` + 游标断言；单测 483 → 495。
 
 ## 0.5.79 — 2026-11-30
 

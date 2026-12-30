@@ -211,94 +211,48 @@ class ChatViewModel @Inject constructor(
     /** 当前会话所属工作区 id（`POST /api/agents/:id/use` 需要）。 */
     internal fun currentProjectId(): String? = projectIdOf()
 
-    /** 会话内消息搜索（`GET /api/sessions/:id/search?q=`），只返回命中片段，不拉全量历史。 */
-    suspend fun searchCurrentSession(query: String): SessionSearchPayload? {
-        deviceReady.await()
-        val dev = device ?: return null
-        return runCatching { api.searchSession(dev, token, sessionId, query) }
-            .onFailure { actionNote = "搜索失败：${it.message ?: "网络错误"}" }
-            .getOrNull()
-    }
+    // ---- 网页版兼容接口（实现在 ChatCompatController 里，这里只做转发） ----
+    private val compat = ChatCompatController(
+        api = { api },
+        device = { device },
+        token = { token },
+        sessionId = sessionId,
+        deviceReady = deviceReady,
+        stateStore = { stateStore },
+        onNote = { actionNote = it },
+    )
 
-    /** 宿主主 Agent 预设清单（`GET /api/agents`）。 */
-    suspend fun loadAgents(): List<AgentPreset> {
-        deviceReady.await()
-        val dev = device ?: return emptyList()
-        return runCatching { api.agents(dev, token) }.getOrDefault(emptyList())
-    }
+    suspend fun searchCurrentSession(query: String): SessionSearchPayload? =
+        compat.searchCurrentSession(query)
 
-    /** 用主 Agent 预设开新会话（`POST /api/agents/:id/use`），成功后回调新会话 id 由导航切过去。 */
-    suspend fun useAgent(agentId: String, projectId: String, onOpenSession: (String) -> Unit) {
-        deviceReady.await()
-        val dev = device ?: return
-        val id = runCatching { api.useAgent(dev, token, agentId, projectId).session?.id }
-            .onFailure { actionNote = "切换 Agent 失败：${it.message ?: "网络错误"}" }
-            .getOrNull()
-        if (id != null) {
-            runCatching { api.state(dev, token) }.getOrNull()?.let { fetch ->
-                if (fetch is StateFetch.Fresh) stateStore.put(dev.id, fetch.state)
-            }
-            onOpenSession(id)
-        }
-    }
+    suspend fun loadAgents(): List<AgentPreset> = compat.loadAgents()
 
-    /** 供应商用量（`GET /api/usage/:provider?backend=`）。 */
-    suspend fun providerUsage(provider: String, backend: String): ProviderUsagePayload? {
-        deviceReady.await()
-        val dev = device ?: return null
-        return runCatching { api.providerUsage(dev, token, provider, backend) }.getOrNull()
-    }
+    suspend fun useAgent(agentId: String, projectId: String, onOpenSession: (String) -> Unit) =
+        compat.useAgent(agentId, projectId, onOpenSession)
 
-    private suspend fun compatContext(): Pair<Device, String?>? {
-        deviceReady.await()
-        val dev = device ?: return null
-        return dev to token
-    }
+    suspend fun providerUsage(provider: String, backend: String): ProviderUsagePayload? =
+        compat.providerUsage(provider, backend)
 
-    suspend fun launchDefaults(backend: String?): LaunchDefaultsPayload? {
-        val (dev, tok) = compatContext() ?: return null
-        return runCatching { api.launchDefaults(dev, tok, backend) }.getOrNull()
-    }
+    suspend fun launchDefaults(backend: String?): LaunchDefaultsPayload? = compat.launchDefaults(backend)
 
-    suspend fun dshGoal(): DshGoalPayload? {
-        val (dev, tok) = compatContext() ?: return null
-        return runCatching { api.dshGoal(dev, tok, sessionId) }.getOrNull()
-    }
+    suspend fun dshGoal(): DshGoalPayload? = compat.dshGoal()
 
-    suspend fun dshSkills(): DshSkillsPayload? {
-        val (dev, tok) = compatContext() ?: return null
-        return runCatching { api.dshSkills(dev, tok, sessionId) }.getOrNull()
-    }
+    suspend fun dshSkills(): DshSkillsPayload? = compat.dshSkills()
 
-    suspend fun dshPlugins(): DshPluginsPayload? {
-        val (dev, tok) = compatContext() ?: return null
-        return runCatching { api.dshPlugins(dev, tok) }.getOrNull()
-    }
+    suspend fun dshPlugins(): DshPluginsPayload? = compat.dshPlugins()
 
-    suspend fun dshPluginAction(pluginId: String, action: String, body: JsonObject): String? {
-        val (dev, tok) = compatContext() ?: return null
-        return runCatching { api.dshPluginAction(dev, tok, pluginId, action, body) }.getOrNull()
-    }
+    suspend fun dshPluginAction(pluginId: String, action: String, body: JsonObject): String? =
+        compat.dshPluginAction(pluginId, action, body)
 
-    suspend fun dshChildHistory(childSessionId: String): DshChildHistoryPayload? {
-        val (dev, tok) = compatContext() ?: return null
-        return runCatching { api.dshChildHistory(dev, tok, sessionId, childSessionId) }.getOrNull()
-    }
+    suspend fun dshChildHistory(childSessionId: String): DshChildHistoryPayload? =
+        compat.dshChildHistory(childSessionId)
 
-    suspend fun acpConfig(): AcpConfigPayload? {
-        val (dev, tok) = compatContext() ?: return null
-        return runCatching { api.acpConfig(dev, tok, sessionId) }.getOrNull()
-    }
+    suspend fun acpConfig(): AcpConfigPayload? = compat.acpConfig()
 
-    suspend fun setAcpConfig(optionId: String, value: JsonElement): AcpConfigPayload? {
-        val (dev, tok) = compatContext() ?: return null
-        return runCatching { api.setAcpConfig(dev, tok, sessionId, optionId, value) }.getOrNull()
-    }
+    suspend fun setAcpConfig(optionId: String, value: JsonElement): AcpConfigPayload? =
+        compat.setAcpConfig(optionId, value)
 
-    suspend fun activateRuntime(): ActivateRuntimePayload? {
-        val (dev, tok) = compatContext() ?: return null
-        return runCatching { api.activateRuntime(dev, tok, sessionId) }.getOrNull()
-    }
+    suspend fun activateRuntime(): ActivateRuntimePayload? = compat.activateRuntime()
 
     /**
      * App 回到前台：先读服务写下的轻量缓存（状态摘要 / 事件标记），
@@ -2083,73 +2037,23 @@ class ChatViewModel @Inject constructor(
         }
     }
 
-    // ---- 图片附件 ----
-    // 只活到「发出去」为止：服务端的 /api/chat 只从消息 parts 里取图，历史接口不回传图片，
-    // 所以重拉历史之后这张图就只剩文字了（协议面的既有限制，不是这里的取舍）。
+    // ---- 图片附件（实现在 ChatAttachmentController 里，这里只做转发） ----
 
-    var images by mutableStateOf<List<PendingImage>>(emptyList())
-        private set
+    private val attachments = ChatAttachmentController(viewModelScope, platform)
 
-    var imageError by mutableStateOf<String?>(null)
-        private set
+    val images: List<PendingImage> get() = attachments.images
 
-    /** 正在解码/压缩选中的图片（界面据此置灰发送键，别让人以为没反应）。 */
-    var imageBusy by mutableStateOf(false)
-        private set
+    val imageError: String? get() = attachments.imageError
 
-    fun addImages(uris: List<Uri>) {
-        if (uris.isEmpty()) return
-        imageError = null
-        // 解码 + 逐档重压一张原图要几十到几百毫秒，选 4 张就在主线程待几百毫秒到数秒（低端机直接 ANR）。
-        // 整段挪到 IO，界面先给「正在处理…」，回来一次性写入。
-        imageBusy = true
-        viewModelScope.launch {
-            var added = emptyList<PendingImage>()
-            var failure: String? = null
-            withContext(Dispatchers.IO) {
-                for (uri in uris) {
-                    if (images.size + added.size >= ImagePrep.MAX_COUNT) {
-                        failure = "一条消息最多带 ${ImagePrep.MAX_COUNT} 张图"
-                        break
-                    }
-                    val prepared = platform.imageFromUri(uri)
-                    if (prepared == null) {
-                        failure = "这张图片读不出来（或者压完还是太大）"
-                        continue
-                    }
-                    added = added + prepared
-                }
-            }
-            images = images + added
-            imageError = failure
-            imageBusy = false
-        }
-    }
+    val imageBusy: Boolean get() = attachments.imageBusy
 
-    fun pasteImage() {
-        imageError = null
-        if (images.size >= ImagePrep.MAX_COUNT) {
-            imageError = "一条消息最多带 ${ImagePrep.MAX_COUNT} 张图"
-            return
-        }
-        // 解码一张几 MB 的图要几十毫秒，主线程做会卡住输入框（粘贴时最明显）。
-        viewModelScope.launch {
-            val prepared = withContext(Dispatchers.IO) { platform.imageFromClipboard() }
-            if (prepared == null) {
-                imageError = "剪贴板里没有图片"
-                return@launch
-            }
-            images = images + prepared
-        }
-    }
+    fun addImages(uris: List<Uri>) = attachments.addImages(uris)
 
-    fun removeImage(id: String) {
-        images = images.filterNot { it.id == id }
-    }
+    fun pasteImage() = attachments.pasteImage()
 
-    fun dismissImageError() {
-        imageError = null
-    }
+    fun removeImage(id: String) = attachments.removeImage(id)
+
+    fun dismissImageError() = attachments.dismissImageError()
 
     /** 输入框上的模式（正常 / 计划 / 目标），发送后不清零 —— 桌面端也是手动切回。 */
     var composerMode by mutableStateOf(ComposerMode.Normal)
@@ -2175,11 +2079,11 @@ class ChatViewModel @Inject constructor(
         // message 进聊天记录、agentMessage 交给 agent（桌面端同一套）；老宿主忽略后者。
         val submission = ComposerModePayloads.submission(composerMode, text)
         val outgoing = submission.message
-        val attached = images
+        val attached = attachments.images
         if ((body.isEmpty() && attached.isEmpty()) || sending) return
         sending = true
         error = null
-        images = emptyList()
+        attachments.takeImages()
         // 秒表从「按下发送」开始（含排队与建连），与桌面端「请求发出」的口径一致。
         resetTurnClock()
         startHostStatsWatch()

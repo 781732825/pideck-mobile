@@ -11,7 +11,7 @@
 - 自己一套 Gradle 工程，版本自己锁（Kotlin 2.0.21 / AGP 8.7.3 / Compose BOM 2024.12.01 / Hilt 2.52）；
 - 分层：`data/`（模型 + HTTP/SSE + 解析）、`ui/`（chat / home / sessions / devices / settings / pairing）、
   `watch/`（前台服务 + 通知）、`di/`（Hilt）；
-- 测试全在 `app/src/test/`，483 条纯 JVM 单测（解析、分帧、分组、行索引、统计口径），无 Compose 测试。
+- 测试全在 `app/src/test/`，495 条纯 JVM 单测（解析、分帧、分组、行索引、统计口径），无 Compose 测试；含源码守卫（底部栏高度上限/审批弹层/停止按钮读屏描述/首屏 pageSize=1）。
 
 ## 构建
 
@@ -31,10 +31,10 @@ cd native
 | 模块 | 文件 | 说明 |
 |---|---|---|
 | 协议模型 | `app/src/main/java/dev/pideck/nativeapp/data/Models.kt` | 对齐桌面端 `webTypes.ts`；全部 `ignoreUnknownKeys` |
-| HTTP + SSE | `app/src/main/java/dev/pideck/nativeapp/data/PideckApi.kt` | OkHttp 4.12 + `okhttp-sse`：`/api/state`（ETag 304）、`messages/page`、`/api/chat`、`/api/sessions/:id/stream` |
+| HTTP + SSE | `data/PideckApi.kt`（接口 + `defaultOkHttpClient` / `await` / `parsePromptDelivery`）· `data/OkHttpPideckApi.kt`（实现，已拆出兼容段）· `data/PideckCompatEndpoints.kt`（网页版兼容 13 个接口） | OkHttp 4.12 + `okhttp-sse`：`/api/state`（ETag 304）、`messages/page`、`/api/chat`、`/api/sessions/:id/stream` |
 | 配对解析 | `app/src/main/java/dev/pideck/nativeapp/data/PairingLink.kt` | http 链接 / `#/?token=` / `pideck://pair` / 裸 `host:port` |
 | 设备与令牌 | `app/src/main/java/dev/pideck/nativeapp/data/DeviceRepository.kt` | 设备清单进 DataStore，令牌进 EncryptedSharedPreferences（Keystore，带 AEAD 失效自愈） |
-| 聊天页 | `app/src/main/java/dev/pideck/nativeapp/ui/chat/` | 时间线（Markdown / GFM 表格 / 代码高亮 / 思考块 / 过程组 / 工具卡 / 图片）、Composer、回合统计行、历史跳转 |
+| 聊天页 | `ui/chat/ChatScreen.kt`（页面主体）· `ChatMessageParts.kt`（气泡 / 思考卡 / 过程组 / 工具卡）· `ChatComposerParts.kt`（Composer / 状态行 / 骨架屏 / 统计行）· `ChatViewModel.kt` + `ChatCompatController.kt` + `ChatAttachmentController.kt` + `HistoryWindow.kt` | 时间线（Markdown / GFM 表格 / 代码高亮 / 思考块 / 过程组 / 工具卡 / 图片）、Composer、回合统计行、历史跳转 |
 | 侧栏 | `app/src/main/java/dev/pideck/nativeapp/ui/chat/SessionDrawer.kt` | 三枚可拖动的分段（活动 / 聊天 / 项目） |
 | 设置 | `app/src/main/java/dev/pideck/nativeapp/ui/settings/` | 技能与扩展开关、诊断（崩溃栈）、外观、通知 |
 | 后台 | `app/src/main/java/dev/pideck/nativeapp/watch/LiveSyncService.kt` | 多设备 `dataSync` 前台服务：实时同步（SSE）/ 省电通知（12s 轮询）双模式 + 各类状态通知（点通知直达会话）+ 6h/24h 超时降级 |
