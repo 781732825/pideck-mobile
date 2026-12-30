@@ -360,6 +360,31 @@ fun SettingsScreen(
                 else -> "省电轮询（未使用 SSE）"
             })
             InfoRow("最近事件", formatSyncTime(viewModel.lastEventAt))
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                AppButton(
+                    text = "复制诊断",
+                    onClick = {
+                        val lastSync = formatSyncTime(viewModel.lastSyncAt)
+                        val lastEvent = formatSyncTime(viewModel.lastEventAt)
+                        val text = buildString {
+                            appendLine("PiDeck Android ${viewModel.currentVersion} · 宿主 ${viewModel.hostVersion ?: "未知"}")
+                            appendLine("设备数 ${viewModel.deviceCount} · 会话数 ${viewModel.sessionCount}")
+                            appendLine("同步模式 ${viewModel.syncMode.label} · 常驻通知 ${viewModel.liveNotification}")
+                            appendLine("上次同步 $lastSync · 最近事件 $lastEvent")
+                            appendLine("实时连接 ${if (viewModel.sseConnected) "已连接" else if (viewModel.reconnecting) "重连中" else "未连接"}")
+                            viewModel.degradedReason?.let { appendLine("降级：$it") }
+                            appendLine("通知权限 $notificationsEnabled · 崩溃记录 ${if (viewModel.crashLog == null) "无" else "有"}")
+                        }
+                        clipboard.setText(androidx.compose.ui.text.AnnotatedString(text))
+                    },
+                    style = AppButtonStyle.Ghost,
+                    icon = Icons.Default.ContentCopy,
+                    modifier = Modifier.weight(1f),
+                )
+            }
 
             Spacer(Modifier.height(12.dp))
             SectionTitle("诊断")
@@ -487,7 +512,6 @@ fun SettingsScreen(
     }
 }
 
-@Composable
 private fun formatSyncTime(ts: Long): String {
     if (ts <= 0L) return "尚无记录"
     val now = System.currentTimeMillis()

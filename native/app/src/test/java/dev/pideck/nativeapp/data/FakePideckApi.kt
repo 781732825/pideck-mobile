@@ -137,4 +137,43 @@ open class FakePideckApi : PideckApi {
     override suspend fun gitLog(device: Device, token: String?, projectId: String, limit: Int): List<GitCommit> =
         throw NotImplementedError("FakePideckApi.gitLog 未打桩")
 
+    override suspend fun searchSession(device: Device, token: String?, sessionId: String, query: String): SessionSearchPayload =
+        throw NotImplementedError("FakePideckApi.searchSession 未打桩")
+
+    override suspend fun agents(device: Device, token: String?): List<AgentPreset> =
+        throw NotImplementedError("FakePideckApi.agents 未打桩")
+
+    override suspend fun useAgent(device: Device, token: String?, agentId: String, projectId: String): UseAgentPayload =
+        throw NotImplementedError("FakePideckApi.useAgent 未打桩")
+
+    override suspend fun providerUsage(device: Device, token: String?, provider: String, backend: String): ProviderUsagePayload =
+        throw NotImplementedError("FakePideckApi.providerUsage 未打桩")
+
+    override suspend fun launchDefaults(device: Device, token: String?, backend: String?): LaunchDefaultsPayload =
+        throw NotImplementedError("FakePideckApi.launchDefaults 未打桩")
+
+    override suspend fun dshGoal(device: Device, token: String?, sessionId: String): DshGoalPayload =
+        throw NotImplementedError("FakePideckApi.dshGoal 未打桩")
+
+    override suspend fun dshSkills(device: Device, token: String?, sessionId: String): DshSkillsPayload =
+        throw NotImplementedError("FakePideckApi.dshSkills 未打桩")
+
+    override suspend fun dshPlugins(device: Device, token: String?): DshPluginsPayload =
+        throw NotImplementedError("FakePideckApi.dshPlugins 未打桩")
+
+    override suspend fun dshPluginAction(device: Device, token: String?, pluginId: String, action: String, body: JsonObject): String =
+        throw NotImplementedError("FakePideckApi.dshPluginAction 未打桩")
+
+    override suspend fun dshChildHistory(device: Device, token: String?, sessionId: String, childSessionId: String): DshChildHistoryPayload =
+        throw NotImplementedError("FakePideckApi.dshChildHistory 未打桩")
+
+    override suspend fun acpConfig(device: Device, token: String?, sessionId: String): AcpConfigPayload =
+        throw NotImplementedError("FakePideckApi.acpConfig 未打桩")
+
+    override suspend fun setAcpConfig(device: Device, token: String?, sessionId: String, optionId: String, value: kotlinx.serialization.json.JsonElement): AcpConfigPayload =
+        throw NotImplementedError("FakePideckApi.setAcpConfig 未打桩")
+
+    override suspend fun activateRuntime(device: Device, token: String?, sessionId: String): ActivateRuntimePayload =
+        throw NotImplementedError("FakePideckApi.activateRuntime 未打桩")
+
 }

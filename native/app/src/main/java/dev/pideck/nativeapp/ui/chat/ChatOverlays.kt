@@ -40,6 +40,10 @@ internal class ChatOverlays {
     var context by mutableStateOf(false)
     var attach by mutableStateOf(false)
     var prompts by mutableStateOf(false)
+    var search by mutableStateOf(false)
+    var usage by mutableStateOf(false)
+    var agents by mutableStateOf(false)
+    var compat by mutableStateOf(false)
     var panelTab by mutableStateOf(ComposerPanelTab.Quick)
     var actionTarget by mutableStateOf<TimelineItem?>(null)
     var detail by mutableStateOf<DetailContent?>(null)
@@ -67,7 +71,45 @@ internal fun ChatOverlayHost(
     onPickImage: () -> Unit,
     onJumpTo: (String) -> Unit,
     onScrolledAway: () -> Unit,
+    onOpenSession: (String) -> Unit,
 ) {
+    // 会话内全文搜索 / 用量 / 主 Agent 预设（与宿主 0.16.0 网页版同源）
+    if (overlays.search) {
+        SessionSearchSheet(
+            windowSize = viewModel.items.size,
+            onQuery = { viewModel.searchCurrentSession(it) },
+            onDismiss = { overlays.search = false },
+            onJumpTo = onJumpTo,
+        )
+    }
+    if (overlays.usage) {
+        UsageSheet(
+            onQuery = { provider, backend -> viewModel.providerUsage(provider, backend) },
+            onDismiss = { overlays.usage = false },
+        )
+    }
+    if (overlays.agents) {
+        AgentPickerSheet(
+            currentProjectId = viewModel.currentProjectId(),
+            onLoad = { viewModel.loadAgents() },
+            onUse = { agentId, projectId -> viewModel.useAgent(agentId, projectId, onOpenSession) },
+            onDismiss = { overlays.agents = false },
+        )
+    }
+    if (overlays.compat) {
+        CompatFeaturesSheet(
+            onDismiss = { overlays.compat = false },
+            onLaunchDefaults = { backend -> viewModel.launchDefaults(backend) },
+            onDshGoal = { viewModel.dshGoal() },
+            onDshSkills = { viewModel.dshSkills() },
+            onDshPlugins = { viewModel.dshPlugins() },
+            onDshPluginAction = { id, action, body -> viewModel.dshPluginAction(id, action, body) },
+            onDshChildHistory = { childId -> viewModel.dshChildHistory(childId) },
+            onAcpConfig = { viewModel.acpConfig() },
+            onSetAcpConfig = { optionId, value -> viewModel.setAcpConfig(optionId, value) },
+            onActivateRuntime = { viewModel.activateRuntime() },
+        )
+    }
     viewModel.pendingAsk?.let { request ->
         if (overlays.askSheet) {
             AskCardSheet(

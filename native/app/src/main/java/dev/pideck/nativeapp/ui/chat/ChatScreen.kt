@@ -28,6 +28,8 @@ import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.SmartToy
+import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.OpenInFull
@@ -647,6 +649,38 @@ fun ChatScreen(
                                     overlays.context = true
                                 },
                             )
+                            DropdownMenuItem(
+                                text = { Text("搜索本会话") },
+                                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                                onClick = {
+                                    overlays.more = false
+                                    overlays.search = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("供应商用量") },
+                                leadingIcon = { Icon(Icons.Default.DataUsage, contentDescription = null) },
+                                onClick = {
+                                    overlays.more = false
+                                    overlays.usage = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("主 Agent 预设") },
+                                leadingIcon = { Icon(Icons.Default.SmartToy, contentDescription = null) },
+                                onClick = {
+                                    overlays.more = false
+                                    overlays.agents = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("主机高级功能") },
+                                leadingIcon = { Icon(Icons.Default.Extension, contentDescription = null) },
+                                onClick = {
+                                    overlays.more = false
+                                    overlays.compat = true
+                                },
+                            )
                         }
                     }
                 },
@@ -1224,6 +1258,7 @@ fun ChatScreen(
         sendText = sendText,
         onPickImage = { imagePicker.launch("image/*") },
         onScrolledAway = { atBottom = false },
+        onOpenSession = onOpenSession,
         onJumpTo = { key ->
             atBottom = false
             overlays.jumpKey = key

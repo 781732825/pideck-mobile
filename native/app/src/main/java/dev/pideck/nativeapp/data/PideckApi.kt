@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
@@ -258,6 +259,48 @@ interface PideckApi {
 
     /** 最近提交（`GET /api/git/log?projectId=&limit=`），只读。 */
     suspend fun gitLog(device: Device, token: String?, projectId: String, limit: Int = 15): List<GitCommit>
+
+    /** 会话内消息全文搜索（`GET /api/sessions/:id/search?q=`），返回命中片段而非完整消息。 */
+    suspend fun searchSession(device: Device, token: String?, sessionId: String, query: String): SessionSearchPayload
+
+    /** 主 Agent 预设清单（`GET /api/agents`）。 */
+    suspend fun agents(device: Device, token: String?): List<AgentPreset>
+
+    /** 用某个主 Agent 预设开会话（`POST /api/agents/:id/use {projectId}`），返回新会话 id。 */
+    suspend fun useAgent(device: Device, token: String?, agentId: String, projectId: String): UseAgentPayload
+
+    /** 供应商用量（`GET /api/usage/:provider?backend=`）；宿主未开启时 `result.disabled = true`。 */
+    suspend fun providerUsage(device: Device, token: String?, provider: String, backend: String = "pi"): ProviderUsagePayload
+
+    /** 以下为宿主 0.16.0 网页版已有的附加接口，读多写少，失败时界面降级为空。 */
+    suspend fun launchDefaults(device: Device, token: String?, backend: String? = null): LaunchDefaultsPayload
+
+    suspend fun dshGoal(device: Device, token: String?, sessionId: String): DshGoalPayload
+
+    suspend fun dshSkills(device: Device, token: String?, sessionId: String): DshSkillsPayload
+
+    suspend fun dshPlugins(device: Device, token: String?): DshPluginsPayload
+
+    suspend fun dshPluginAction(device: Device, token: String?, pluginId: String, action: String, body: JsonObject): String
+
+    suspend fun dshChildHistory(
+        device: Device,
+        token: String?,
+        sessionId: String,
+        childSessionId: String,
+    ): DshChildHistoryPayload
+
+    suspend fun acpConfig(device: Device, token: String?, sessionId: String): AcpConfigPayload
+
+    suspend fun setAcpConfig(
+        device: Device,
+        token: String?,
+        sessionId: String,
+        optionId: String,
+        value: JsonElement,
+    ): AcpConfigPayload
+
+    suspend fun activateRuntime(device: Device, token: String?, sessionId: String): ActivateRuntimePayload
 }
 
 class OkHttpPideckApi(private val client: OkHttpClient) : PideckApi {
@@ -806,6 +849,127 @@ class OkHttpPideckApi(private val client: OkHttpClient) : PideckApi {
             getText(device, token, "/api/git/log?projectId=" + encode(projectId) + "&limit=$limit"),
         )
     }
+
+    override suspend fun searchSession(
+        device: Device,
+        token: String?,
+        sessionId: String,
+        query: String,
+    ): SessionSearchPayload = withContext(Dispatchers.IO) {
+        val text = getText(device, token, "/api/sessions/${encode(sessionId)}/search?q=${encode(query)}")
+        val obj = PideckJson.parseToJsonElement(text).jsonObject
+        val inner = obj["result"]?.jsonObject ?: obj
+        PideckJson.decodeFromJsonElement(SessionSearchPayload.serializer(), inner)
+    }
+
+    override suspend fun agents(device: Device, token: String?): List<AgentPreset> = withContext(Dispatchers.IO) {
+        val obj = PideckJson.parseToJsonElement(getText(device, token, "/api/agents")).jsonObject
+        (obj["agents"] as? kotlinx.serialization.json.JsonArray).orEmpty()
+            .mapNotNull { runCatching { PideckJson.decodeFromJsonElement(AgentPreset.serializer(), it) }.getOrNull() }
+    }
+
+    override suspend fun useAgent(
+        device: Device,
+        token: String?,
+        agentId: String,
+        projectId: String,
+    ): UseAgentPayload = withContext(Dispatchers.IO) {
+        val body = buildJsonObject { put("projectId", projectId) }
+        PideckJson.decodeFromString(postJson(device, token, "/api/agents/${encode(agentId)}/use", body))
+    }
+
+    override suspend fun providerUsage(
+        device: Device,
+        token: String?,
+        provider: String,
+        backend: String,
+    ): ProviderUsagePayload = withContext(Dispatchers.IO) {
+        val query = if (backend == "dsh") "?backend=dsh" else ""
+        PideckJson.decodeFromString(getText(device, token, "/api/usage/${encode(provider)}$query"))
+    }
+
+    /** 非法或非 2xx 时返回降级默认值，不让一个可选面板把整个调用方炸掉。 */
+    private inline fun <reified T> safeJson(raw: String, fallback: T): T =
+        runCatching { PideckJson.decodeFromString<T>(raw) }.getOrDefault(fallback)
+
+    override suspend fun launchDefaults(
+        device: Device,
+        token: String?,
+        backend: String?,
+    ): LaunchDefaultsPayload = withContext(Dispatchers.IO) {
+        val query = if (backend.isNullOrBlank()) "" else "?backend=${encode(backend)}"
+        safeJson(getText(device, token, "/api/launch-defaults$query"), LaunchDefaultsPayload())
+    }
+
+    override suspend fun dshGoal(device: Device, token: String?, sessionId: String): DshGoalPayload =
+        withContext(Dispatchers.IO) {
+            safeJson(rawGet(device, token, "/api/sessions/${encode(sessionId)}/dsh/goal"), DshGoalPayload())
+        }
+
+    override suspend fun dshSkills(device: Device, token: String?, sessionId: String): DshSkillsPayload =
+        withContext(Dispatchers.IO) {
+            safeJson(rawGet(device, token, "/api/sessions/${encode(sessionId)}/dsh/skills"), DshSkillsPayload())
+        }
+
+    override suspend fun dshPlugins(device: Device, token: String?): DshPluginsPayload =
+        withContext(Dispatchers.IO) {
+            // 宿主没装 DSH 插件系统时会 500，这里按网页版同样降级成空清单。
+            runCatching {
+                val text = rawGet(device, token, "/api/dsh/plugins")
+                val obj = PideckJson.parseToJsonElement(text).jsonObject
+                if (obj["code"] != null || obj["error"] != null) DshPluginsPayload()
+                else safeJson(text, DshPluginsPayload())
+            }.getOrDefault(DshPluginsPayload())
+        }
+
+    override suspend fun dshPluginAction(
+        device: Device,
+        token: String?,
+        pluginId: String,
+        action: String,
+        body: JsonObject,
+    ): String = withContext(Dispatchers.IO) {
+        postJson(device, token, "/api/dsh/plugins/${encode(pluginId)}/$action", body)
+    }
+
+    override suspend fun dshChildHistory(
+        device: Device,
+        token: String?,
+        sessionId: String,
+        childSessionId: String,
+    ): DshChildHistoryPayload = withContext(Dispatchers.IO) {
+        safeJson(
+            rawGet(device, token, "/api/sessions/${encode(sessionId)}/dsh/subagents/${encode(childSessionId)}/history"),
+            DshChildHistoryPayload(),
+        )
+    }
+
+    override suspend fun acpConfig(device: Device, token: String?, sessionId: String): AcpConfigPayload =
+        withContext(Dispatchers.IO) {
+            safeJson(rawGet(device, token, "/api/sessions/${encode(sessionId)}/acp-config"), AcpConfigPayload())
+        }
+
+    override suspend fun setAcpConfig(
+        device: Device,
+        token: String?,
+        sessionId: String,
+        optionId: String,
+        value: JsonElement,
+    ): AcpConfigPayload = withContext(Dispatchers.IO) {
+        val body = buildJsonObject {
+            put("optionId", optionId)
+            put("value", value)
+        }
+        safeJson(postJson(device, token, "/api/sessions/${encode(sessionId)}/acp-config", body), AcpConfigPayload())
+    }
+
+    override suspend fun activateRuntime(device: Device, token: String?, sessionId: String): ActivateRuntimePayload =
+        withContext(Dispatchers.IO) {
+            safeJson(
+                postJson(device, token, "/api/sessions/${encode(sessionId)}/runtime/activate", JsonObject(emptyMap())),
+                ActivateRuntimePayload(),
+            )
+        }
 
     /** 带成功校验的 GET（`rawGet` 不校验状态码，401 会当成一段无效 JSON）。 */
     private suspend fun getText(device: Device, token: String?, path: String): String {

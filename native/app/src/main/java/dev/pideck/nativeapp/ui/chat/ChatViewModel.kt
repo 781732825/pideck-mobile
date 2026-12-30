@@ -47,6 +47,16 @@ import dev.pideck.nativeapp.data.QueuedPrompts
 import dev.pideck.nativeapp.data.ConnectionResolver
 import dev.pideck.nativeapp.data.Session
 import dev.pideck.nativeapp.data.SessionActivity
+import dev.pideck.nativeapp.data.AgentPreset
+import dev.pideck.nativeapp.data.ProviderUsagePayload
+import dev.pideck.nativeapp.data.SessionSearchPayload
+import dev.pideck.nativeapp.data.LaunchDefaultsPayload
+import dev.pideck.nativeapp.data.DshGoalPayload
+import dev.pideck.nativeapp.data.DshSkillsPayload
+import dev.pideck.nativeapp.data.DshPluginsPayload
+import dev.pideck.nativeapp.data.DshChildHistoryPayload
+import dev.pideck.nativeapp.data.AcpConfigPayload
+import dev.pideck.nativeapp.data.ActivateRuntimePayload
 import dev.pideck.nativeapp.data.SessionStateStore
 import dev.pideck.nativeapp.data.StateCache
 import dev.pideck.nativeapp.data.ReplyMerger
@@ -107,6 +117,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -196,6 +207,98 @@ class ChatViewModel @Inject constructor(
 
     /** 当前会话绑定的主 Agent id（来自 `/api/state` 的 `sessionAgentBindings`）。 */
     internal fun agentBindingOfCurrent(): String? = stateStore.agentBindingOf(deviceId, sessionId)
+
+    /** 当前会话所属工作区 id（`POST /api/agents/:id/use` 需要）。 */
+    internal fun currentProjectId(): String? = projectIdOf()
+
+    /** 会话内消息搜索（`GET /api/sessions/:id/search?q=`），只返回命中片段，不拉全量历史。 */
+    suspend fun searchCurrentSession(query: String): SessionSearchPayload? {
+        deviceReady.await()
+        val dev = device ?: return null
+        return runCatching { api.searchSession(dev, token, sessionId, query) }
+            .onFailure { actionNote = "搜索失败：${it.message ?: "网络错误"}" }
+            .getOrNull()
+    }
+
+    /** 宿主主 Agent 预设清单（`GET /api/agents`）。 */
+    suspend fun loadAgents(): List<AgentPreset> {
+        deviceReady.await()
+        val dev = device ?: return emptyList()
+        return runCatching { api.agents(dev, token) }.getOrDefault(emptyList())
+    }
+
+    /** 用主 Agent 预设开新会话（`POST /api/agents/:id/use`），成功后回调新会话 id 由导航切过去。 */
+    suspend fun useAgent(agentId: String, projectId: String, onOpenSession: (String) -> Unit) {
+        deviceReady.await()
+        val dev = device ?: return
+        val id = runCatching { api.useAgent(dev, token, agentId, projectId).session?.id }
+            .onFailure { actionNote = "切换 Agent 失败：${it.message ?: "网络错误"}" }
+            .getOrNull()
+        if (id != null) {
+            runCatching { api.state(dev, token) }.getOrNull()?.let { fetch ->
+                if (fetch is StateFetch.Fresh) stateStore.put(dev.id, fetch.state)
+            }
+            onOpenSession(id)
+        }
+    }
+
+    /** 供应商用量（`GET /api/usage/:provider?backend=`）。 */
+    suspend fun providerUsage(provider: String, backend: String): ProviderUsagePayload? {
+        deviceReady.await()
+        val dev = device ?: return null
+        return runCatching { api.providerUsage(dev, token, provider, backend) }.getOrNull()
+    }
+
+    private suspend fun compatContext(): Pair<Device, String?>? {
+        deviceReady.await()
+        val dev = device ?: return null
+        return dev to token
+    }
+
+    suspend fun launchDefaults(backend: String?): LaunchDefaultsPayload? {
+        val (dev, tok) = compatContext() ?: return null
+        return runCatching { api.launchDefaults(dev, tok, backend) }.getOrNull()
+    }
+
+    suspend fun dshGoal(): DshGoalPayload? {
+        val (dev, tok) = compatContext() ?: return null
+        return runCatching { api.dshGoal(dev, tok, sessionId) }.getOrNull()
+    }
+
+    suspend fun dshSkills(): DshSkillsPayload? {
+        val (dev, tok) = compatContext() ?: return null
+        return runCatching { api.dshSkills(dev, tok, sessionId) }.getOrNull()
+    }
+
+    suspend fun dshPlugins(): DshPluginsPayload? {
+        val (dev, tok) = compatContext() ?: return null
+        return runCatching { api.dshPlugins(dev, tok) }.getOrNull()
+    }
+
+    suspend fun dshPluginAction(pluginId: String, action: String, body: JsonObject): String? {
+        val (dev, tok) = compatContext() ?: return null
+        return runCatching { api.dshPluginAction(dev, tok, pluginId, action, body) }.getOrNull()
+    }
+
+    suspend fun dshChildHistory(childSessionId: String): DshChildHistoryPayload? {
+        val (dev, tok) = compatContext() ?: return null
+        return runCatching { api.dshChildHistory(dev, tok, sessionId, childSessionId) }.getOrNull()
+    }
+
+    suspend fun acpConfig(): AcpConfigPayload? {
+        val (dev, tok) = compatContext() ?: return null
+        return runCatching { api.acpConfig(dev, tok, sessionId) }.getOrNull()
+    }
+
+    suspend fun setAcpConfig(optionId: String, value: JsonElement): AcpConfigPayload? {
+        val (dev, tok) = compatContext() ?: return null
+        return runCatching { api.setAcpConfig(dev, tok, sessionId, optionId, value) }.getOrNull()
+    }
+
+    suspend fun activateRuntime(): ActivateRuntimePayload? {
+        val (dev, tok) = compatContext() ?: return null
+        return runCatching { api.activateRuntime(dev, tok, sessionId) }.getOrNull()
+    }
 
     /**
      * App 回到前台：先读服务写下的轻量缓存（状态摘要 / 事件标记），
