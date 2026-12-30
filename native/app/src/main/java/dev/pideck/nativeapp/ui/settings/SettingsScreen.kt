@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -54,6 +55,7 @@ import dev.pideck.nativeapp.ui.theme.AppButtonStyle
 import dev.pideck.nativeapp.ui.theme.AppIconButton
 import dev.pideck.nativeapp.ui.theme.SelectChip
 import dev.pideck.nativeapp.data.HostCompat
+import dev.pideck.nativeapp.data.SyncHealth
 import dev.pideck.nativeapp.data.ThemeMode
 import dev.pideck.nativeapp.data.UpdateCheck
 import dev.pideck.nativeapp.data.UpdateState
@@ -63,6 +65,7 @@ import dev.pideck.nativeapp.watch.Notifications
 import dev.pideck.nativeapp.watch.SyncMode
 import java.text.SimpleDateFormat
 import java.util.Date
+import java.util.concurrent.TimeUnit
 import java.util.Locale
 
 /**
@@ -360,10 +363,41 @@ fun SettingsScreen(
                 else -> "省电轮询（未使用 SSE）"
             })
             InfoRow("最近事件", formatSyncTime(viewModel.lastEventAt))
+            val powerManager = context.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
+            val batteryOptimized = powerManager?.isIgnoringBatteryOptimizations(context.packageName)?.not() ?: false
+            SyncHealth.setBatteryOptimized(batteryOptimized)
+            InfoRow("电池优化", SyncHealth.batteryHint())
+            InfoRow(
+                "前台服务额度",
+                "6h/24h 上限（实时模式累计约 ${viewModel.fgsBudgetHours()} 小时，到时自动降级）",
+            )
+            val events = SyncHealth.snapshot()
+            if (events.isNotEmpty()) {
+                Text(
+                    "最近同步事件",
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+                for (event in events.take(6)) {
+                    Text(
+                        "${formatSyncTime(event.at)} · ${event.kind.label} · ${event.detail}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                    )
+                }
+            }
             Row(
                 modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                AppButton(
+                    text = "连接自测",
+                    onClick = { viewModel.runConnectionSelfTest() },
+                    style = AppButtonStyle.Ghost,
+                    icon = Icons.Filled.Sync,
+                    modifier = Modifier.weight(1f),
+                )
                 AppButton(
                     text = "复制诊断",
                     onClick = {
@@ -375,6 +409,11 @@ fun SettingsScreen(
                             appendLine("同步模式 ${viewModel.syncMode.label} · 常驻通知 ${viewModel.liveNotification}")
                             appendLine("上次同步 $lastSync · 最近事件 $lastEvent")
                             appendLine("实时连接 ${if (viewModel.sseConnected) "已连接" else if (viewModel.reconnecting) "重连中" else "未连接"}")
+                            appendLine("电池优化 ${SyncHealth.batteryHint()}")
+                            appendLine("前台服务额度 6h/24h（实时模式累计约 ${viewModel.fgsBudgetHours()} 小时）")
+                            for (event in SyncHealth.snapshot()) {
+                                appendLine("${formatSyncTime(event.at)} ${event.kind.label} ${event.detail}")
+                            }
                             viewModel.degradedReason?.let { appendLine("降级：$it") }
                             appendLine("通知权限 $notificationsEnabled · 崩溃记录 ${if (viewModel.crashLog == null) "无" else "有"}")
                         }
@@ -386,6 +425,14 @@ fun SettingsScreen(
                 )
             }
 
+            if (viewModel.selfTestResult != null) {
+                Text(
+                    "连接自测：${viewModel.selfTestResult}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
             Spacer(Modifier.height(12.dp))
             SectionTitle("诊断")
             // 闪退现场一没就只剩一句描述。这里给出栈，用户直接复制粘贴就能定位。

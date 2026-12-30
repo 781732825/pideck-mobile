@@ -22,6 +22,7 @@ import dev.pideck.nativeapp.data.PideckApi
 import dev.pideck.nativeapp.data.PideckJson
 import dev.pideck.nativeapp.data.PideckState
 import dev.pideck.nativeapp.data.Prefs
+import dev.pideck.nativeapp.data.SyncHealth
 import dev.pideck.nativeapp.data.SessionStateStore
 import dev.pideck.nativeapp.data.StateFetch
 import kotlinx.coroutines.CancellationException
@@ -106,6 +107,7 @@ class LiveSyncService : Service() {
     /** Android 14+ `dataSync` 前台服务 6h/24h 超时：立刻降级，别让系统强杀并抛异常。 */
     override fun onTimeout(startId: Int, fgsType: Int) {
         SyncPrefs.markDegraded("系统前台服务 6 小时/24 小时上限已到，已降级为省电通知模式")
+        SyncHealth.record(SyncHealth.Kind.Degraded, "前台服务 6h/24h 上限")
         SyncPrefs.applyMode(SyncMode.ECO)
         // 降级属用户可见的后台状态变化：让仍在前台的聊天页把待回答提问卡刷新出来。
         SyncPrefs.markEvent()
@@ -152,14 +154,18 @@ class LiveSyncService : Service() {
         val pendingByDevice = mutableMapOf<String, List<PendingUiRequest>>()
         val lastStateByDevice = mutableMapOf<String, PideckState>()
         val notifiedAsks = mutableSetOf<String>()
+        var lastOfflineNoticeAt = 0L
         val startedAt = SystemClock.elapsedRealtime()
         var idlePolls = 0
         var backoff = 1_000L
         var failures = 0
         var wake: CompletableDeferred<Unit>? = null
+        val notifiedStarted = mutableSetOf<String>()
+        var lastFinishedNoticeAt = 0L
         reconnectWake = { wake?.complete(Unit) }
 
         while (true) {
+            val nowWall = System.currentTimeMillis()
             try {
                 val mode = SyncPrefs.syncMode
                 val devices = attempt { repository.devices.first() }.getOrDefault(emptyList())
@@ -169,6 +175,8 @@ class LiveSyncService : Service() {
                 healthyRound = false
                 val initialRunning = wasRunning.toMap()
                 var watchJobs: List<Job> = emptyList()
+                var hadReachableDevice = false
+                var hadFailedDevice = false
 
                 for (device in devices) {
                     val token = attempt { repository.tokenOf(device.id) }.getOrNull()
@@ -178,6 +186,7 @@ class LiveSyncService : Service() {
                         withTimeout(8_000) { api.state(device, token, etags[device.id]) }
                     }.getOrNull()
                     if (stateFetch is StateFetch.Fresh) {
+                        hadReachableDevice = true
                         healthyRound = true
                         etags[device.id] = stateFetch.etag
                         pendingByDevice[device.id] = stateFetch.state.pendingUiRequests
@@ -189,6 +198,8 @@ class LiveSyncService : Service() {
                             }
                         }
                         SyncPrefs.markSync()
+                    } else {
+                        hadFailedDevice = true
                     }
                     val pending = pendingByDevice[device.id].orEmpty()
 
@@ -251,7 +262,7 @@ class LiveSyncService : Service() {
                     SyncPrefs.sseConnected.value = streamConnected
                 }
 
-                // 提问卡通知统一在这里发一次（LIVE / ECO 共用，避免重复推送）。
+                // 提问卡通知与「开始运行」统一在这里发一次（LIVE / ECO 共用，避免重复推送）。
                 // 通知开关由 Prefs.notifyDone 统一控制；常驻同步通知是前台服务必需，不受它影响。
                 if (!RunWatcher.appVisible && Prefs.notifyDone) {
                     for ((deviceId, asks) in pendingByDevice) {
@@ -269,7 +280,24 @@ class LiveSyncService : Service() {
                             }
                         }
                     }
+                    for ((key, running) in wasRunning) {
+                        if (!running || key in initialRunning || !notifiedStarted.add(key)) continue
+                        val deviceId = key.substringBefore("|")
+                        val sessionId = key.substringAfter("|")
+                        val title = titles[key].orEmpty().ifBlank { "会话" }
+                        attempt {
+                            Notifications.status(
+                                this,
+                                deviceId,
+                                sessionId,
+                                title,
+                                SyncHealth.Kind.Started,
+                                "任务已开始运行",
+                            )
+                        }
+                    }
                 }
+                notifiedStarted.retainAll { wasRunning[it] == true }
 
                 // 实时模式的运行态统一走 /api/state 快照：找出这轮从 running 变 idle 的会话发通知。
                 if (mode == SyncMode.LIVE) {
@@ -294,6 +322,13 @@ class LiveSyncService : Service() {
                                             failed = turnFailed,
                                         )
                                     }
+                                }
+                                if (!waitingForAnswer && nowWall - lastFinishedNoticeAt > FINISHED_NOTICE_COOLDOWN_MS) {
+                                    lastFinishedNoticeAt = nowWall
+                                    SyncHealth.record(
+                                        if (turnFailed) SyncHealth.Kind.Failed else SyncHealth.Kind.Finished,
+                                        titles[key].orEmpty().ifBlank { sessionId },
+                                    )
                                 }
                             }
                         }
@@ -332,12 +367,24 @@ class LiveSyncService : Service() {
                                         }
                                     }
                                 }
+                                if (!waitingForAnswer && nowWall - lastFinishedNoticeAt > FINISHED_NOTICE_COOLDOWN_MS) {
+                                    lastFinishedNoticeAt = nowWall
+                                    SyncHealth.record(
+                                        if (turnFailed) SyncHealth.Kind.Failed else SyncHealth.Kind.Finished,
+                                        titles["${device.id}|${runtime.sessionId}"].orEmpty().ifBlank { runtime.sessionId },
+                                    )
+                                }
                                 wasRunning.remove(key)
                             } else {
                                 wasRunning[key] = running
                             }
                         }
                     }
+                }
+
+                if (hadReachableDevice && hadFailedDevice && nowWall - lastOfflineNoticeAt > OFFLINE_NOTICE_COOLDOWN_MS) {
+                    lastOfflineNoticeAt = nowWall
+                    SyncHealth.record(SyncHealth.Kind.Offline, "部分设备未响应")
                 }
 
                 val liveAskKeys = buildSet {
@@ -366,6 +413,10 @@ class LiveSyncService : Service() {
                 } else {
                     failures += 1
                     SyncPrefs.reconnecting.value = true
+                    if (hadFailedDevice && nowWall - lastOfflineNoticeAt > OFFLINE_NOTICE_COOLDOWN_MS) {
+                        lastOfflineNoticeAt = nowWall
+                        SyncHealth.record(SyncHealth.Kind.Offline, "连接失败，退避重连中")
+                    }
                     backoff = (backoff * 2).coerceAtMost(30_000L)
                     val waitMs = backoff + Random.nextLong(0, 500L)
                     wake = CompletableDeferred()
@@ -435,5 +486,7 @@ class LiveSyncService : Service() {
         const val POLL_INTERVAL_MS = 12_000L
         /** 实时模式每轮 SSE 窗口：到点重连，避免长连接被 NAT 静默掐断后无感知。 */
         const val LIVE_STREAM_WINDOW_MS = 30_000L
+        const val OFFLINE_NOTICE_COOLDOWN_MS = 120_000L
+        const val FINISHED_NOTICE_COOLDOWN_MS = 1_000L
     }
 }

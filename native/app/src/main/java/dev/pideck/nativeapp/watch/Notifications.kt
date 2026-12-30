@@ -1,6 +1,7 @@
 package dev.pideck.nativeapp.watch
 
 import dev.pideck.nativeapp.data.attempt
+import dev.pideck.nativeapp.data.SyncHealth
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -152,6 +153,7 @@ object Notifications {
                 builder.build(),
             )
         }
+        SyncHealth.record(SyncHealth.Kind.Ask, "$session：${body.take(120)}")
     }
 
     /** 回复完成通知。同一会话复用同一个 id，避免堆一屏。 */
@@ -166,5 +168,34 @@ object Notifications {
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setContentIntent(openSession(context, deviceId, sessionId))
         attempt { manager.notify(NotificationNav.notificationId(deviceId, sessionId), builder.build()) }
+        SyncHealth.record(
+            if (failed) SyncHealth.Kind.Failed else SyncHealth.Kind.Finished,
+            title.ifBlank { "会话" },
+        )
+    }
+
+    /** 开始运行 / 异常停止 / 超时 / 设备离线等扩展通知，点击直达对应会话。 */
+    fun status(
+        context: Context,
+        deviceId: String,
+        sessionId: String,
+        title: String,
+        kind: dev.pideck.nativeapp.data.SyncHealth.Kind,
+        body: String,
+    ) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        val channel = if (kind == SyncHealth.Kind.Failed) CHANNEL_DONE else CHANNEL_ACTIVE
+        val builder = NotificationCompat.Builder(context, channel)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("$title · ${kind.label}")
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText("$title\n$body"))
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setContentIntent(openSession(context, deviceId, sessionId))
+        attempt {
+            manager.notify(NotificationNav.notificationId(deviceId, sessionId, "status:${kind.name}"), builder.build())
+        }
+        SyncHealth.record(kind, "$title：$body")
     }
 }

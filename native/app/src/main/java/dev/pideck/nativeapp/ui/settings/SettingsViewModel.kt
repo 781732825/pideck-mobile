@@ -13,8 +13,10 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.pideck.nativeapp.data.CrashLog
 import dev.pideck.nativeapp.data.Device
 import dev.pideck.nativeapp.data.DeviceRepository
+import dev.pideck.nativeapp.data.PideckApi
 import dev.pideck.nativeapp.data.Prefs
 import dev.pideck.nativeapp.data.StateCache
+import dev.pideck.nativeapp.data.SyncHealth
 import dev.pideck.nativeapp.data.ThemeMode
 import dev.pideck.nativeapp.data.UpdateCenter
 import dev.pideck.nativeapp.data.UpdateState
@@ -24,6 +26,7 @@ import dev.pideck.nativeapp.watch.SyncPrefs
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 
 @HiltViewModel
@@ -31,6 +34,7 @@ class SettingsViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val repository: DeviceRepository,
     @ApplicationContext private val context: Context,
+    private val api: PideckApi,
 ) : ViewModel() {
 
     private val deviceId: String = savedStateHandle["deviceId"] ?: ""
@@ -93,6 +97,42 @@ class SettingsViewModel @Inject constructor(
         private set
     var degradedReason by mutableStateOf(SyncPrefs.degradedReason.value)
         private set
+    var selfTestResult by mutableStateOf<String?>(null)
+        private set
+
+    /** 实时模式前台服务 6h/24h 的粗略估算：按进程启动以来累计的常驻同步时间算。 */
+    fun fgsBudgetHours(): String {
+        val elapsed = System.currentTimeMillis() - LiveSyncWatcher.startedAtMillis
+        val hours = TimeUnit.MILLISECONDS.toMinutes(elapsed.coerceAtLeast(0)) / 60.0
+        return "%.1f".format(hours)
+    }
+
+    fun runConnectionSelfTest() {
+        selfTestResult = "测试中…"
+        viewModelScope.launch {
+            val devices = attempt { repository.devices.first() }.getOrDefault(emptyList())
+            if (devices.isEmpty()) {
+                selfTestResult = "没有已配对的设备"
+                SyncHealth.record(SyncHealth.Kind.Offline, "连接自测：无设备")
+                return@launch
+            }
+            val target = device ?: devices.first()
+            val token = repository.tokenOf(target.id)
+            val started = System.currentTimeMillis()
+            val result = attempt { api.rawGet(target, token, "/api/state") }
+            val cost = System.currentTimeMillis() - started
+            val ok = result.isSuccess
+            selfTestResult = if (ok) {
+                "${target.name.ifBlank { target.baseUrl }} 正常（${cost}ms）"
+            } else {
+                "${target.name.ifBlank { target.baseUrl }} 失败：${result.exceptionOrNull()?.message ?: "未知错误"}"
+            }
+            SyncHealth.record(
+                if (ok) SyncHealth.Kind.Finished else SyncHealth.Kind.Offline,
+                "连接自测：${selfTestResult}",
+            )
+        }
+    }
 
     init {
         // Prefs 的镜像值可能还没读完（Application 里是异步灌的），先取一次再订

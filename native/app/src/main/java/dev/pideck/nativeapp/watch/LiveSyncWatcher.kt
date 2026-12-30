@@ -26,6 +26,9 @@ object LiveSyncWatcher {
     var appVisible: Boolean = true
         internal set
 
+    /** 进程启动时间：设置页用它估算 dataSync 前台服务 6h/24h 额度的已用时长。 */
+    val startedAtMillis: Long = System.currentTimeMillis()
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** 由 PiDeckApp 的 ProcessLifecycleOwner.onStart 调用：前台可见时按模式自动启动。 */

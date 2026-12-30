@@ -14,6 +14,7 @@ import dagger.hilt.android.AndroidEntryPoint
 import dev.pideck.nativeapp.data.Device
 import dev.pideck.nativeapp.data.DeviceRepository
 import dev.pideck.nativeapp.data.Prefs
+import dev.pideck.nativeapp.data.SyncHealth
 import dev.pideck.nativeapp.data.PideckApi
 import dev.pideck.nativeapp.data.PideckJson
 import dev.pideck.nativeapp.data.PendingUiRequest
@@ -92,14 +93,19 @@ class RunWatchService : Service() {
         val lastStateByDevice = mutableMapOf<String, PideckState>()
         /** 已经通知过的提问（`deviceId|sessionId|requestId`）：同一张卡别每 12s 弹一次。 */
         val notifiedAsks = mutableSetOf<String>()
+        val notifiedStarted = mutableSetOf<String>()
         val startedAt = SystemClock.elapsedRealtime()
         var idlePolls = 0
+        var lastOfflineNoticeAt = 0L
+        var lastFinishedNoticeAt = 0L
 
         while (true) {
+            val nowWall = System.currentTimeMillis()
             // 整轮兜一层：这里的异常没人接就是进程级崩溃（SupervisorJob 只防兄弟协程被取消）。
             // 从前 `tokenOf` 读 Keystore 失败一次就能把整个 App 带走 —— 表现是「冷启动闪退」。
             try {
                 val devices = attempt { repository.devices.first() }.getOrDefault(emptyList())
+                val initialRunning = wasRunning.toMap()
                 var active = 0
                 /** 本轮有没有拉取失败：失败不能算成「空闲」，否则连续 3 轮就 stopSelf()。 */
                 var pollFailed = false
@@ -180,12 +186,33 @@ class RunWatchService : Service() {
                                     )
                                 }
                             }
+                            if (!waitingForAnswer && nowWall - lastFinishedNoticeAt > FINISHED_NOTICE_COOLDOWN_MS) {
+                                lastFinishedNoticeAt = nowWall
+                                SyncHealth.record(
+                                    if (turnFailed) SyncHealth.Kind.Failed else SyncHealth.Kind.Finished,
+                                    titles["${device.id}|${runtime.sessionId}"].orEmpty().ifBlank { runtime.sessionId },
+                                )
+                            }
                             wasRunning.remove(key)
                         } else {
                             wasRunning[key] = running
+                            if (running && key !in initialRunning && !RunWatcher.appVisible && Prefs.notifyDone && notifiedStarted.add(key)) {
+                                val title = titles["${device.id}|${runtime.sessionId}"].orEmpty().ifBlank { "会话" }
+                                attempt {
+                                    Notifications.status(
+                                        this,
+                                        device.id,
+                                        runtime.sessionId,
+                                        title,
+                                        SyncHealth.Kind.Started,
+                                        "任务已开始运行",
+                                    )
+                                }
+                            }
                         }
                     }
                 }
+                notifiedStarted.retainAll { wasRunning[it] == true }
 
                 // 已经回答 / 撤回的提问腾出去重表，否则同一个 requestId 再出现就被静音了。
                 val liveAskKeys = buildSet {
@@ -201,7 +228,13 @@ class RunWatchService : Service() {
                 }
 
                 idlePolls = when {
-                    pollFailed -> idlePolls
+                    pollFailed -> {
+                        if (nowWall - lastOfflineNoticeAt > OFFLINE_NOTICE_COOLDOWN_MS) {
+                            lastOfflineNoticeAt = nowWall
+                            SyncHealth.record(SyncHealth.Kind.Offline, "轮询失败，稍后重试")
+                        }
+                        idlePolls
+                    }
                     active == 0 -> idlePolls + 1
                     else -> 0
                 }
@@ -228,5 +261,7 @@ class RunWatchService : Service() {
 
     private companion object {
         const val POLL_INTERVAL_MS = 12_000L
+        const val OFFLINE_NOTICE_COOLDOWN_MS = 120_000L
+        const val FINISHED_NOTICE_COOLDOWN_MS = 1_000L
     }
 }
