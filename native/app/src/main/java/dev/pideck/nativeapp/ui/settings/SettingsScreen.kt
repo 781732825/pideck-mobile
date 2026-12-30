@@ -364,7 +364,11 @@ fun SettingsScreen(
             })
             InfoRow("最近事件", formatSyncTime(viewModel.lastEventAt))
             val powerManager = context.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
-            val batteryOptimized = powerManager?.isIgnoringBatteryOptimizations(context.packageName)?.not() ?: false
+            val batteryOptimized = if (powerManager != null) {
+                !powerManager.isIgnoringBatteryOptimizations(context.packageName)
+            } else {
+                null
+            }
             SyncHealth.setBatteryOptimized(batteryOptimized)
             InfoRow("电池优化", SyncHealth.batteryHint())
             InfoRow(
@@ -410,6 +414,7 @@ fun SettingsScreen(
                             appendLine("上次同步 $lastSync · 最近事件 $lastEvent")
                             appendLine("实时连接 ${if (viewModel.sseConnected) "已连接" else if (viewModel.reconnecting) "重连中" else "未连接"}")
                             appendLine("电池优化 ${SyncHealth.batteryHint()}")
+                            if (viewModel.selfTestResult != null) appendLine("连接自测 ${viewModel.selfTestResult}")
                             appendLine("前台服务额度 6h/24h（实时模式累计约 ${viewModel.fgsBudgetHours()} 小时）")
                             for (event in SyncHealth.snapshot()) {
                                 appendLine("${formatSyncTime(event.at)} ${event.kind.label} ${event.detail}")

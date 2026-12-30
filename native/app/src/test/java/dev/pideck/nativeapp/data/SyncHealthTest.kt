@@ -19,6 +19,17 @@ class SyncHealthTest {
     }
 
     @Test
+    fun `identical events still truncate exactly to cap`() {
+        SyncHealth.clear()
+        for (i in 0 until 15) {
+            SyncHealth.record(SyncHealth.Kind.Offline, "相同内容", now = 1_000L)
+        }
+        val events = SyncHealth.snapshot()
+        assertEquals(12, events.size)
+        assertTrue(events.all { it.detail == "相同内容" && it.at == 1_000L })
+    }
+
+    @Test
     fun `battery hint reflects detection state`() {
         SyncHealth.setBatteryOptimized(true)
         assertTrue(SyncHealth.batteryHint().contains("白名单"))
