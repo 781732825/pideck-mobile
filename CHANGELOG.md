@@ -7,6 +7,8 @@
 - **Android 8/9 导出 HTML 可用**：`AndroidManifest.xml` 补 `WRITE_EXTERNAL_STORAGE`（`maxSdkVersion="28"`），顶栏「导出会话 HTML」在 8/9 先申请权限再导出（10+ 仍走 MediaStore 不需要权限）。
 - **备份规则显式化**：`allowBackup="false"` 之外补 `dataExtractionRules` / `fullBackupContent`（Android 12+ 与 11 以下都不备份令牌、设备清单、草稿）。
 - 删掉未使用的 `coil-compose` / `coil-network-okhttp` 依赖（所有图片都走自带的 `MessageImages` 解码与 LRU 缓存，全仓库无 coil 引用）。
+- **release 开 R8**（`isMinifyEnabled = true` + `isShrinkResources = true`），APK 15.5MB → 3.28MB（解压 52.8MB → 5.6MB，三个 dex 51MB → 单个 4.7MB）；`proguard-rules.pro` 补 `androidx.security.crypto`/Tink 引用的 errorprone 注解 `-dontwarn`，其余交给 kotlinx.serialization / OkHttp / Hilt 自带规则；核对 `seeds.txt` 中 35 个 `@Serializable` 类的 `$$serializer` 全部保留。
+- **HostCompat 基线 0.14.1 → 0.16.0**：补 0.14.1→0.16.0 对账说明（runtime `activity` 阶段、`BUSY_STATUSES` 含 `starting/pending/waiting`、网页版新增接口已接入），`HostCompatTest` 同步新基线。
 - README / `native/README.md` 的版本号、单测数（483）、模块表与能力表同步到 0.5.80。
 
 ## 0.5.79 — 2026-11-30

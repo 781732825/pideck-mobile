@@ -55,7 +55,9 @@ android {
             applicationIdSuffix = ".native"
         }
         release {
-            isMinifyEnabled = false
+            // 0.5.80 起开 R8：原先关着 minify，APK 15.7MB / 解压 52MB，三个 dex 51MB。
+            isMinifyEnabled = true
+            isShrinkResources = true
             if (hasReleaseKeystore) {
                 signingConfig = signingConfigs.getByName("release")
             }
