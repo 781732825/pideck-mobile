@@ -51,6 +51,7 @@ import dev.pideck.nativeapp.data.SessionStateStore
 import dev.pideck.nativeapp.data.StateCache
 import dev.pideck.nativeapp.data.ReplyMerger
 import dev.pideck.nativeapp.data.ReplySnapshot
+import dev.pideck.nativeapp.data.RuntimeInfo
 import dev.pideck.nativeapp.data.StateFetch
 import dev.pideck.nativeapp.data.AskUi
 import dev.pideck.nativeapp.data.AvailableModel
@@ -186,6 +187,15 @@ class ChatViewModel @Inject constructor(
             statePollJob = null
         }
     }
+
+    /** 当前会话的运行态与阶段（顶栏状态胶囊用）。 */
+    internal fun runtimeOfCurrent(): RuntimeInfo? = stateStore.runtime(deviceId, sessionId)
+
+    internal fun sessionActivityStatus(): SessionActivity.Status =
+        SessionActivity.statusOf(deviceId, sessionId)
+
+    /** 当前会话绑定的主 Agent id（来自 `/api/state` 的 `sessionAgentBindings`）。 */
+    internal fun agentBindingOfCurrent(): String? = stateStore.agentBindingOf(deviceId, sessionId)
 
     /**
      * App 回到前台：先读服务写下的轻量缓存（状态摘要 / 事件标记），

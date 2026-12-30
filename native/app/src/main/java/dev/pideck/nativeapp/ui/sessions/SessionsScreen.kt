@@ -64,6 +64,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import dev.pideck.nativeapp.data.AgentBackend
+import dev.pideck.nativeapp.data.SessionActivity
 import dev.pideck.nativeapp.data.Session
 import dev.pideck.nativeapp.ui.chat.StatusDot
 import dev.pideck.nativeapp.ui.theme.AppButton
@@ -82,6 +83,8 @@ fun SessionsScreen(
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.onForeground() }
     // 长按菜单（会话 / 工作区），逻辑与侧栏共用
     val actions = rememberRowActionState()
+    // 会话列表按「运行中 / 待回答」筛选，和搜索框独立组合。
+    var statusFilter by rememberSaveable { mutableStateOf(SessionFilter.All) }
     var showSearch by rememberSaveable { mutableStateOf(false) }
     val searchFocus = remember { FocusRequester() }
     if (showSearch) {
@@ -194,9 +197,50 @@ fun SessionsScreen(
                             modifier = Modifier.focusRequester(searchFocus),
                         )
                     }
-                    if (viewModel.searching) {
+                    // 运行中 / 待回答筛选条：只显示有对应状态的项，免得 200 多条会话里翻半天
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        SessionFilter.entries.forEach { filter ->
+                            val selected = statusFilter == filter
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                                onClick = { statusFilter = filter },
+                            ) {
+                                Text(
+                                    text = filter.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+                    }
+                    val visibleGroups = remember(viewModel.groups, viewModel.query, statusFilter, viewModel.deviceId) {
+                        filterGroups(
+                            FilterSessionGroups.filter(
+                                groups = viewModel.groups,
+                                statusFilter = statusFilter,
+                                deviceId = viewModel.deviceId,
+                            ),
+                            viewModel.query,
+                        )
+                    }
+                    if (viewModel.searching || statusFilter != SessionFilter.All) {
                         Text(
-                            text = if (viewModel.matchCount == 0) "没有匹配的会话" else "匹配 ${viewModel.matchCount} 个会话",
+                            text = if (visibleGroups.isEmpty()) "没有匹配的会话" else "匹配 ${visibleGroups.sumOf { it.sessions.size }} 个会话",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(start = 16.dp, bottom = 4.dp),
@@ -206,7 +250,7 @@ fun SessionsScreen(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = 24.dp),
                 ) {
-                    viewModel.visibleGroups.forEach { group ->
+                    visibleGroups.forEach { group ->
                         val collapsed = group.projectId in viewModel.collapsedGroups
                         item(key = "project-${group.projectId}") {
                             ProjectHeader(
@@ -220,6 +264,7 @@ fun SessionsScreen(
                         if (!collapsed) items(group.sessions, key = { it.id }) { session ->
                             SessionRow(
                                 session = session,
+                                deviceId = viewModel.deviceId,
                                 acpToolName = viewModel.state?.acpTools
                                     ?.firstOrNull { it.id == session.acpToolId }?.name,
                                 onClick = { onOpenSession(session.id) },
@@ -250,6 +295,34 @@ fun SessionsScreen(
     }
 
     RowActionsHost(state = actions, viewModel = viewModel)
+}
+
+enum class SessionFilter(val label: String) {
+    All("全部"),
+    Running("运行中"),
+    Waiting("待回答"),
+    Failed("失败"),
+}
+
+/** 按当前设备的 SessionActivity 状态过滤分组（与搜索标题关键字正交组合）。 */
+internal object FilterSessionGroups {
+    fun filter(
+        groups: List<SessionGroup>,
+        statusFilter: SessionFilter,
+        deviceId: String,
+    ): List<SessionGroup> {
+        if (statusFilter == SessionFilter.All) return groups
+        val wanted = when (statusFilter) {
+            SessionFilter.Running -> SessionActivity.Status.Running
+            SessionFilter.Waiting -> SessionActivity.Status.Waiting
+            SessionFilter.Failed -> SessionActivity.Status.Failed
+            SessionFilter.All -> return groups
+        }
+        return groups.mapNotNull { group ->
+            val hits = group.sessions.filter { SessionActivity.statusOf(deviceId, it.id) == wanted }
+            if (hits.isEmpty()) null else group.copy(sessions = hits)
+        }
+    }
 }
 
 @Composable
@@ -295,6 +368,7 @@ private fun ProjectHeader(
 @OptIn(ExperimentalFoundationApi::class)
 private fun SessionRow(
     session: Session,
+    deviceId: String,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
     acpToolName: String? = null,
@@ -307,7 +381,7 @@ private fun SessionRow(
                 .padding(horizontal = 20.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            StatusDot(status = dev.pideck.nativeapp.data.SessionActivity.statusOf(session.id))
+            StatusDot(status = SessionActivity.statusOf(deviceId, session.id))
             Spacer(Modifier.width(11.dp))
             // 标题 + 元信息 + 后端标记走共用块（ui/common/SessionRowText.kt），四处会话行同一份
             SessionRowText(

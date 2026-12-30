@@ -213,6 +213,7 @@ fun SessionDrawer(
             when (section) {
                 DrawerSection.Active -> DrawerActivePane(
                     sessions = viewModel.allSessions,
+                    deviceId = deviceId,
                     currentSessionId = currentSessionId,
                     onPickSession = onPickSession,
                     onLongClickSession = { actions.menuSession = it },
@@ -223,6 +224,7 @@ fun SessionDrawer(
 
                 DrawerSection.Chats -> DrawerGroupList(
                     groups = viewModel.projectGroups(chat = true),
+                    deviceId = deviceId,
                     currentSessionId = currentSessionId,
                     acpTools = state?.acpTools,
                     collapsedIds = viewModel.collapsedGroups,
@@ -236,6 +238,7 @@ fun SessionDrawer(
 
                 DrawerSection.Projects -> DrawerGroupList(
                     groups = viewModel.projectGroups(chat = false),
+                    deviceId = deviceId,
                     currentSessionId = currentSessionId,
                     acpTools = state?.acpTools,
                     collapsedIds = viewModel.collapsedGroups,
@@ -278,6 +281,7 @@ fun SessionDrawer(
 @OptIn(ExperimentalFoundationApi::class)
 private fun DrawerGroupList(
     groups: List<SessionGroup>,
+    deviceId: String,
     currentSessionId: String,
     acpTools: List<AcpTool>?,
     collapsedIds: Set<String>,
@@ -315,7 +319,7 @@ private fun DrawerGroupList(
             }
             // 「正在动」的会话：运行中或在等用户回答 —— 完成/失败是静态结果，不需要在组头强调
             val activeIds = group.sessions.mapNotNull { s ->
-                val status = SessionActivity.statusOf(s.id)
+                val status = SessionActivity.statusOf(deviceId, s.id)
                 if (status == SessionActivity.Status.Running || status == SessionActivity.Status.Waiting) {
                     s.id to status
                 } else {
@@ -351,7 +355,7 @@ private fun DrawerGroupList(
                         shown.forEach { session ->
                             DrawerSessionRow(
                                 session = session,
-                                status = SessionActivity.statusOf(session.id),
+                                status = SessionActivity.statusOf(deviceId, session.id),
                                 current = session.id == currentSessionId,
                                 acpToolName = acpTools
                                     ?.firstOrNull { it.id == session.acpToolId }

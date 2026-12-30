@@ -35,6 +35,7 @@ object SessionActivity {
     private val previousRunningByDevice = mutableMapOf<String, Set<String>>()
     private val waitingByDevice = mutableMapOf<String, Set<String>>()
     private val loadedByDevice = mutableMapOf<String, Set<String>>()
+    private val agentBindingsByDevice = mutableMapOf<String, Map<String, String>>()
     private var activeDeviceId: String = ""
 
     fun statusOf(sessionId: String): Status = statuses[sessionId] ?: Status.Idle
@@ -42,6 +43,30 @@ object SessionActivity {
     /** 指定设备的状态（列表页 / 抽屉手上有 deviceId 时优先用这个）。 */
     fun statusOf(deviceId: String, sessionId: String): Status =
         byDevice[deviceId]?.get(sessionId) ?: Status.Idle
+
+    /** 当前设备的运行态总览（首页摘要条 / 设置诊断用），只读、可直接采集为 Compose State。 */
+    fun summaryOf(deviceId: String): Summary {
+        val map = byDevice[deviceId].orEmpty()
+        val running = map.count { it.value == Status.Running }
+        val waiting = map.count { it.value == Status.Waiting }
+        return Summary(
+            running = running,
+            waiting = waiting,
+            done = map.count { it.value == Status.Done },
+            failed = map.count { it.value == Status.Failed },
+            active = running + waiting,
+        )
+    }
+
+    val currentSummary: Summary get() = summaryOf(activeDeviceId)
+
+    data class Summary(
+        val running: Int = 0,
+        val waiting: Int = 0,
+        val done: Int = 0,
+        val failed: Int = 0,
+        val active: Int = 0,
+    )
 
     /**
      * 宿主上**装载着运行时**的会话 id（`/api/state` 的 `runtimes`，idle 也算）。
@@ -58,7 +83,18 @@ object SessionActivity {
      */
     fun observe(deviceId: String, state: PideckState) {
         observeRuntimes(deviceId, state.runtimes, state.pendingUiRequests.map { it.sessionId }.toSet())
+        agentBindingsByDevice[deviceId] = state.sessionAgentBindings
+        publish(deviceId)
     }
+
+    /** 当前设备「最近一次 /api/state 记录的主 Agent 绑定」（sessionId → agentId）。 */
+    var agentBindings by mutableStateOf<Map<String, String>>(emptyMap())
+        private set
+
+    fun agentBindingOf(deviceId: String, sessionId: String): String? =
+        agentBindingsByDevice[deviceId]?.get(sessionId)
+
+    fun agentBindingOf(sessionId: String): String? = agentBindings[sessionId]
 
     /**
      * 只喂运行态（`/api/sessions/runtimes`，约 3KB）的版本 —— 侧栏「活动」段每 5 秒刷一次走这条，
@@ -98,6 +134,8 @@ object SessionActivity {
         if (map != statuses) statuses = map
         val ids = loadedByDevice[deviceId].orEmpty()
         if (ids != loadedSessionIds) loadedSessionIds = ids
+        val bindings = agentBindingsByDevice[deviceId].orEmpty()
+        if (bindings != agentBindings) agentBindings = bindings
     }
 
     /** 一轮结束时由聊天页写入真实结果。 */
@@ -112,10 +150,12 @@ object SessionActivity {
     internal fun reset() {
         statuses = emptyMap()
         loadedSessionIds = emptySet()
+        agentBindings = emptyMap()
         byDevice.clear()
         previousRunningByDevice.clear()
         waitingByDevice.clear()
         loadedByDevice.clear()
+        agentBindingsByDevice.clear()
         activeDeviceId = ""
     }
 

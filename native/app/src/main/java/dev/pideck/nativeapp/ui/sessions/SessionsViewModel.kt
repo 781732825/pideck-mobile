@@ -88,7 +88,7 @@ class SessionsViewModel @Inject constructor(
     private val platform: PlatformActions,
 ) : ViewModel() {
 
-    private val deviceId: String = savedStateHandle["deviceId"] ?: error("缺少 deviceId")
+    val deviceId: String = savedStateHandle["deviceId"] ?: error("缺少 deviceId")
 
     private var device: Device? = null
     private var token: String? = null

@@ -29,7 +29,7 @@ object Routes {
     const val DEVICES = "devices"
     const val HOME = "home/{deviceId}"
     const val SESSIONS = "sessions/{deviceId}"
-    const val CHAT = "chat/{deviceId}/{sessionId}?draft={draft}"
+    const val CHAT = "chat/{deviceId}/{sessionId}?draft={draft}&focus={focus}"
     const val SETTINGS = "settings/{deviceId}"
     const val SKILLS = "skills/{deviceId}"
 
@@ -37,9 +37,10 @@ object Routes {
 
     fun sessions(deviceId: String) = "sessions/$deviceId"
 
-    /** [draft] 非空时，聊天页加载完历史会立刻把它发出去（首页「选工作区 → 说事」的交接）。 */
-    fun chat(deviceId: String, sessionId: String, draft: String = "") =
-        "chat/$deviceId/$sessionId?draft=${Uri.encode(draft)}"
+    /** [draft] 非空时，聊天页加载完历史会立刻把它发出去（首页「选工作区 → 说事」的交接）。
+     *  [focusLatest] 为 true 时（点通知直达），聊天页会强制滚到最新消息，不保留旧滚动位置。 */
+    fun chat(deviceId: String, sessionId: String, draft: String = "", focusLatest: Boolean = false) =
+        "chat/$deviceId/$sessionId?draft=${Uri.encode(draft)}&focus=$focusLatest"
 
     fun settings(deviceId: String) = "settings/$deviceId"
 
@@ -74,10 +75,21 @@ fun AppNav(startViewModel: StartViewModel = hiltViewModel()) {
         val current = navController.currentBackStackEntry
         val alreadyThere = current?.destination?.route == Routes.CHAT &&
             current.arguments?.getString("deviceId") == target.deviceId &&
-            current.arguments?.getString("sessionId") == target.sessionId
+            current.arguments?.getString("sessionId") == target.sessionId &&
+            // 已经在这个会话、但还没定位过最新（例如往上翻着历史时又点了通知）：仍要走一次 focus=true
+            current.arguments?.getBoolean("focus") == true
         if (alreadyThere) return@LaunchedEffect
-        navController.navigate(Routes.chat(target.deviceId, target.sessionId)) {
-            if (current?.destination?.route == Routes.CHAT) {
+        // 冷启动（startDestination 已经是 focus=true 的 chat）不必再 navigate 一次
+        if (alreadyThere) return@LaunchedEffect
+        // 已经在该会话但 focus=false 时，launchSingleTop 会刷新现有条目的参数（触发 focusLatest），
+        // 而 popUpTo(Routes.CHAT) { inclusive = true } 会重建界面、白拉一次 1.5MB 历史。
+        val inSameChat = current?.destination?.route == Routes.CHAT &&
+            current.arguments?.getString("deviceId") == target.deviceId &&
+            current.arguments?.getString("sessionId") == target.sessionId
+        navController.navigate(Routes.chat(target.deviceId, target.sessionId, focusLatest = true)) {
+            if (inSameChat) {
+                launchSingleTop = true
+            } else if (current?.destination?.route == Routes.CHAT) {
                 // 从别的会话点通知过来＝替换当前条目，返回键不会在会话之间来回退
                 popUpTo(Routes.CHAT) { inclusive = true }
             } else {
@@ -137,11 +149,16 @@ fun AppNav(startViewModel: StartViewModel = hiltViewModel()) {
                     type = NavType.StringType
                     defaultValue = ""
                 },
+                navArgument("focus") {
+                    type = NavType.BoolType
+                    defaultValue = false
+                },
             ),
         ) { entry ->
             val deviceId = entry.arguments?.getString("deviceId").orEmpty()
             ChatScreen(
                 deviceId = deviceId,
+                focusLatest = entry.arguments?.getBoolean("focus") ?: false,
                 onOpenSession = { sessionId ->
                     // 换会话=替换当前聊天条目，返回键不会在会话之间来回跳
                     navController.navigate(Routes.chat(deviceId, sessionId)) {

@@ -30,4 +30,12 @@ class SessionStateStore @javax.inject.Inject constructor() {
     fun putRuntimes(deviceId: String, runtimes: List<RuntimeInfo>) {
         SessionActivity.observeRuntimes(deviceId, runtimes)
     }
+
+    /** 某会话当前绑定的主 Agent id（来自 `/api/state` 的 `sessionAgentBindings`）。 */
+    fun agentBindingOf(deviceId: String, sessionId: String): String? =
+        SessionActivity.agentBindingOf(deviceId, sessionId)
+
+    /** 某会话的宿主版本阶段（来自 `runtime.activity.phase`）。 */
+    fun activityPhaseOf(deviceId: String, sessionId: String): String? =
+        StateCache.runtime(deviceId, sessionId)?.activity?.phase
 }

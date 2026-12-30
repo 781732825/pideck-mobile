@@ -64,4 +64,37 @@ class SessionActivityTest {
         assertEquals(SessionActivity.Status.Running, SessionActivity.statusOf("dev-a", "s1"))
         assertEquals(SessionActivity.Status.Idle, SessionActivity.statusOf("dev-b", "s1"))
     }
+
+    @Test
+    fun `summary counts running and waiting per device and bindings stay isolated`() {
+        SessionActivity.reset()
+        val a = state(
+            running = listOf("s1"),
+            waiting = listOf("s2"),
+        ).copy(sessionAgentBindings = mapOf("s1" to "agent-a"))
+        val b = state(running = listOf("s3")).copy(sessionAgentBindings = mapOf("s3" to "agent-b"))
+        SessionActivity.observe("dev-a", a)
+        SessionActivity.observe("dev-b", b)
+        assertEquals(SessionActivity.Summary(running = 1, waiting = 1, done = 0, failed = 0, active = 2),
+            SessionActivity.summaryOf("dev-a"))
+        assertEquals(SessionActivity.Summary(running = 1, waiting = 0, done = 0, failed = 0, active = 1),
+            SessionActivity.summaryOf("dev-b"))
+        assertEquals("agent-a", SessionActivity.agentBindingOf("dev-a", "s1"))
+        assertEquals("agent-b", SessionActivity.agentBindingOf("dev-b", "s3"))
+        assertEquals(null, SessionActivity.agentBindingOf("dev-a", "s3"))
+    }
+
+    @Test
+    fun `runtime busy statuses match web busy set`() {
+        listOf("running", "busy", "starting", "pending", "waiting").forEach { status ->
+            val info = RuntimeInfo(sessionId = "s", agentId = "a", status = status, cwd = null)
+            assertEquals("$status 应为 busy", true, info.isRunning)
+        }
+        listOf("idle", "error", "failed").forEach { status ->
+            val info = RuntimeInfo(sessionId = "s", agentId = "a", status = status, cwd = null)
+            assertEquals("$status 不应为 busy", false, info.isRunning)
+        }
+        assertEquals(true, RuntimeInfo("s", "a", "error", null).isError)
+        assertEquals("执行工具中", RuntimeActivity(phase = "executing_tool").phaseLabel)
+    }
 }

@@ -164,6 +164,8 @@ import dev.pideck.nativeapp.data.BusySendMode
 import dev.pideck.nativeapp.data.ComposerMode
 import dev.pideck.nativeapp.data.defaultTranslateTarget
 import dev.pideck.nativeapp.data.ReplySnapshot
+import dev.pideck.nativeapp.data.RuntimeInfo
+import dev.pideck.nativeapp.data.SessionActivity
 import dev.pideck.nativeapp.data.TurnStats
 import dev.pideck.nativeapp.data.formatTurnStats
 import dev.pideck.nativeapp.data.TimelineItem
@@ -201,6 +203,7 @@ fun ChatScreen(
     onOpenHome: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenDevices: () -> Unit,
+    focusLatest: Boolean = false,
     viewModel: ChatViewModel = hiltViewModel(),
 ) {
     // 聊天页是新首页：左边不再是「返回设备列表」，而是能横向换会话的侧栏
@@ -265,6 +268,16 @@ fun ChatScreen(
         val count = listState.layoutInfo.totalItemsCount
         if (count <= 0) return
         listState.scrollToItem(count - 1, scrollOffset = Int.MAX_VALUE / 4)
+    }
+
+    // 点通知直达（focusLatest=true）：历史加载完立刻钉到最新消息，不保留该会话上次的滚动位置。
+    // 用 items.size 触发而不是 rows：骨架屏期间 rows 为空，等真正有内容了才滚。
+    LaunchedEffect(focusLatest, viewModel.items.size) {
+        if (focusLatest && viewModel.items.isNotEmpty() && !viewModel.loading) {
+            atBottom = true
+            withFrameNanos { }
+            stickToBottom()
+        }
     }
 
     // 只在「末尾那条变了」的时候跟随 —— 往上翻历史会往前面插条目，末尾没变就不会把人拽回底部。
@@ -451,12 +464,40 @@ fun ChatScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        if (viewModel.hasOlder) {
-                            Text(
-                                text = "还有更早的消息",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                        // 顶栏状态胶囊：主 Agent 运行状态 / 宿主阶段（activity.phase）/ 待回答 / 失败，
+                        // 取代原来只有「还有更早的消息」的一行，一眼看清主 Agent 在不在跑。
+                        val runtime = viewModel.runtimeOfCurrent()
+                        val activityPhase = runtime?.activity?.phase
+                        val status = viewModel.sessionActivityStatus()
+                        val statusText = when {
+                            status == SessionActivity.Status.Waiting -> "等待你回答"
+                            status == SessionActivity.Status.Running -> buildString {
+                                append(runtime?.activity?.phaseLabel ?: "运行中")
+                                if (activityPhase == "executing_tool" || activityPhase == "thinking") {
+                                    runtime?.activity?.phaseStartedAt?.takeIf { it > 0L }?.let { started ->
+                                        val sec = ((System.currentTimeMillis() - started) / 1000).coerceAtLeast(0)
+                                        append(" · ${sec}s")
+                                    }
+                                }
+                            }
+                            status == SessionActivity.Status.Failed -> "上轮失败"
+                            runtime != null && runtime.isStarting -> "启动运行时…"
+                            status == SessionActivity.Status.Done -> "已完成"
+                            viewModel.hasOlder -> "还有更早的消息"
+                            else -> null
+                        }
+                        if (statusText != null) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                StatusDot(status = status, slot = 10.dp)
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = statusText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                 },
@@ -487,6 +528,17 @@ fun ChatScreen(
                         },
                         modifier = Modifier.padding(end = 2.dp),
                     )
+                    // 主 Agent 一键停止：运行中常驻高亮，不用去溢出菜单里找。
+                    if (viewModel.sessionActivityStatus() == SessionActivity.Status.Running ||
+                        viewModel.sessionActivityStatus() == SessionActivity.Status.Waiting
+                    ) {
+                        AppIconButton(
+                            icon = Icons.Default.Close,
+                            contentDescription = "停止当前任务",
+                            onClick = { viewModel.stop() },
+                            modifier = Modifier.padding(end = 2.dp),
+                        )
+                    }
                     // 导出 / 权限预设 / 上下文：低频动作收进溢出菜单，顶栏只留最常用的两个图标
                     Box {
                         AppIconButton(
@@ -821,6 +873,48 @@ fun ChatScreen(
                         }
                         TextButton(onClick = { viewModel.leavePlanMode() }) { Text("退出计划") }
                     }
+                    // 失败重发入口：上轮报错且当前空闲时，把最后一条用户消息原样重发，
+                    // 不用长按翻气泡菜单，也不用重新手打。
+                    if (!viewModel.streaming && viewModel.error != null &&
+                        viewModel.items.filterIsInstance<TimelineItem.UserMessage>().isNotEmpty()
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 6.dp)
+                                .clickable {
+                                    val last = viewModel.items.filterIsInstance<TimelineItem.UserMessage>().last()
+                                    atBottom = true
+                                    submitText(last.text, viewModel.effectiveBusyMode)
+                                },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    Icons.Filled.Refresh,
+                                    contentDescription = "重发",
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "上轮未完成，点此重发",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = "重发",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                            }
+                        }
+                    }
                 }
                 Composer(
                     value = draft,
@@ -981,7 +1075,18 @@ fun ChatScreen(
                         .padding(16.dp),
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
                 ) {
-                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "回到底部")
+                    Row(
+                        modifier = Modifier.padding(horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            Icons.Filled.KeyboardArrowDown,
+                            contentDescription = "回到最新",
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(2.dp))
+                        Text("回到最新", style = MaterialTheme.typography.labelSmall)
+                    }
                 }
             }
 

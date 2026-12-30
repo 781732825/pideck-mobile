@@ -1,6 +1,7 @@
 package dev.pideck.nativeapp.ui.home
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +24,7 @@ import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -66,6 +68,9 @@ import dev.pideck.nativeapp.data.UpdateCenter
 import dev.pideck.nativeapp.data.UpdateState
 import dev.pideck.nativeapp.ui.common.openUrl
 import dev.pideck.nativeapp.data.thinkingLabel
+import dev.pideck.nativeapp.data.SessionActivity
+import dev.pideck.nativeapp.data.StateCache
+import dev.pideck.nativeapp.ui.chat.StatusDot
 import dev.pideck.nativeapp.data.Session
 import dev.pideck.nativeapp.ui.theme.AppButton
 import dev.pideck.nativeapp.ui.theme.AppButtonStyle
@@ -143,6 +148,12 @@ fun HomeScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            // 运行态总览条：一屏看清「几路在跑 / 几路在等回答 / 几路失败」，并给出主机在线与版本。
+            // 数据完全来自本地 StateCache / SessionActivity（不额外发网络请求）。
+            item(key = "runtime-summary") {
+                RuntimeSummaryCard(deviceId = viewModel.deviceId, onOpenSessions = onOpenSessions)
+            }
+
             // 查到新版就横一条：只在「自动检查」开着且确实有新版本时出现，点开是 Release 页。
             // 详细的「检查更新」在设置 → 更新（那儿还有一个开关），这里只做提醒。
             (UpdateCenter.state as? UpdateState.Available)?.let { available ->
@@ -318,6 +329,7 @@ fun HomeScreen(
                 items(viewModel.recent, key = { it.id }) { session ->
                     RecentSessionRow(
                         session = session,
+                        deviceId = viewModel.deviceId,
                         projectName = viewModel.projectNameOf(session.projectId),
                         acpToolName = viewModel.acpTools
                             .firstOrNull { it.id == session.acpToolId }?.name,
@@ -506,6 +518,7 @@ private fun SendButton(enabled: Boolean, busy: Boolean, onClick: () -> Unit) {
 @Composable
 private fun RecentSessionRow(
     session: Session,
+    deviceId: String,
     projectName: String,
     onClick: () -> Unit,
     acpToolName: String? = null,
@@ -531,14 +544,67 @@ private fun RecentSessionRow(
                 modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(8.dp))
-            Box(
-                modifier = Modifier
-                    .size(6.dp)
-                    .background(
-                        if (session.status == "active") MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
-                        RoundedCornerShape(50),
-                    ),
+            StatusDot(status = SessionActivity.statusOf(deviceId, session.id))
+        }
+    }
+}
+
+/**
+ * 首页运行态总览：主机在线/版本 + 运行中/待回答/失败计数，点击直达会话列表。
+ * 全部读本地缓存，不额外打接口；待回答是橙点、运行中蓝点、失败红点，一眼看清主 Agent 是否在等/在跑。
+ */
+@Composable
+private fun RuntimeSummaryCard(deviceId: String, onOpenSessions: () -> Unit) {
+    val summary = SessionActivity.summaryOf(deviceId)
+    val state = StateCache.get(deviceId)
+    val version = state?.version?.takeIf { it.isNotBlank() }
+    val hostOnline = state != null
+    val activeText = if (summary.active > 0) {
+        "${summary.running} 运行中 · ${summary.waiting} 待回答"
+    } else {
+        "当前没有运行中的任务"
+    }
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (summary.active > 0) MaterialTheme.colorScheme.primaryContainer
+        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpenSessions),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            StatusDot(status = when {
+                summary.running > 0 -> SessionActivity.Status.Running
+                summary.waiting > 0 -> SessionActivity.Status.Waiting
+                summary.failed > 0 -> SessionActivity.Status.Failed
+                else -> SessionActivity.Status.Idle
+            })
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    activeText,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = if (summary.active > 0) MaterialTheme.colorScheme.onPrimaryContainer
+                    else MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    buildString {
+                        append(if (hostOnline) "主机在线" else "等待主机同步")
+                        if (version != null) append(" · 宿主 $version")
+                        if (summary.failed > 0) append(" · ${summary.failed} 个失败")
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Icon(
+                Icons.Filled.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }

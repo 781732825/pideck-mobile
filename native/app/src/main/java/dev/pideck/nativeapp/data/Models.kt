@@ -48,6 +48,8 @@ data class PideckState(
     val acpTools: List<AcpTool> = emptyList(),
     val security: JsonElement? = null,
     val version: String? = null,
+    /** `/api/state` 0.14+：sessionId → 主 Agent id（网页版据此显示当前绑定 Agent）。 */
+    val sessionAgentBindings: Map<String, String> = emptyMap(),
 )
 
 @Serializable
@@ -97,6 +99,28 @@ data class Session(
 )
 
 @Serializable
+/** 宿主 `/api/state` 里 runtime 的当前阶段（0.16.0+）。 */
+data class RuntimeActivity(
+    val phase: String = "",
+    @Serializable(with = EpochMillisSerializer::class)
+    val totalStartedAt: Long = 0L,
+    @Serializable(with = EpochMillisSerializer::class)
+    val phaseStartedAt: Long = 0L,
+) {
+    /** 中文阶段名，用于顶栏状态胶囊与运行中状态条。 */
+    val phaseLabel: String
+        get() = when (phase) {
+            "executing_tool" -> "执行工具中"
+            "thinking" -> "思考中"
+            "streaming" -> "生成正文"
+            "starting" -> "启动中"
+            "waiting" -> "等待中"
+            "idle" -> "空闲"
+            else -> phase.ifBlank { "运行中" }
+        }
+}
+
+@Serializable
 data class RuntimeInfo(
     val sessionId: String,
     val agentId: String = "",
@@ -108,8 +132,17 @@ data class RuntimeInfo(
     val deckSessionId: String? = null,
     val projectId: String? = null,
     val sessionPath: String? = null,
+    val activity: RuntimeActivity? = null,
 ) {
-    val isRunning: Boolean get() = status == "running" || status == "busy"
+    /** 与网页 `BUSY_STATUSES` 对齐：starting / pending / waiting 也算忙。 */
+    val isRunning: Boolean get() = status in BUSY_STATUSES
+    val isStarting: Boolean get() = status == "starting" || status == "pending"
+    /** 出错 / 失败态，状态灯用红色。 */
+    val isError: Boolean get() = status == "error" || status == "failed"
+
+    companion object {
+        val BUSY_STATUSES = setOf("running", "busy", "starting", "pending", "waiting")
+    }
 }
 
 @Serializable

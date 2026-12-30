@@ -352,6 +352,7 @@ internal fun DrawerSectionBar(modifier: Modifier = Modifier) {
 @Composable
 internal fun DrawerActivePane(
     sessions: List<Session>,
+    deviceId: String,
     currentSessionId: String,
     onPickSession: (String) -> Unit,
     onLongClickSession: (Session) -> Unit,
@@ -406,6 +407,7 @@ internal fun DrawerActivePane(
         items(live, key = { "live-${it.id}" }) { session ->
             ActiveSessionRow(
                 session = session,
+                deviceId = deviceId,
                 current = session.id == currentSessionId,
                 acpToolName = acpTools?.firstOrNull { it.id == session.acpToolId }?.name,
                 onClick = { if (session.id != currentSessionId) onPickSession(session.id) },
@@ -419,6 +421,7 @@ internal fun DrawerActivePane(
             items(recent, key = { "recent-${it.id}" }) { session ->
                 ActiveSessionRow(
                     session = session,
+                    deviceId = deviceId,
                     current = session.id == currentSessionId,
                     acpToolName = acpTools?.firstOrNull { it.id == session.acpToolId }?.name,
                     onClick = { if (session.id != currentSessionId) onPickSession(session.id) },
@@ -516,6 +519,7 @@ private fun RecentFooter(
 @Composable
 private fun ActiveSessionRow(
     session: Session,
+    deviceId: String,
     current: Boolean,
     acpToolName: String? = null,
     onClick: () -> Unit,
@@ -536,7 +540,7 @@ private fun ActiveSessionRow(
                 .padding(start = 8.dp, end = 10.dp, top = 9.dp, bottom = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            StatusDot(status = SessionActivity.statusOf(session.id))
+            StatusDot(status = SessionActivity.statusOf(deviceId, session.id))
             Spacer(Modifier.width(8.dp))
             // 与抽屉里其它会话行同一份文字块（ui/common/SessionRowText.kt）：
             // 以前这一行是手写的，于是「后端标记」在这四处里漏的就是它（同名会话分不清 pi/dsh/acp）。
