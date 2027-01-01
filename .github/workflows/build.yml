@@ -42,9 +42,11 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: auto-build-${{ github.run_number }}
-          name: Auto build #${{ github.run_number }}
+          name: "Auto build #${{ github.run_number }}"
           body: |
             自动编译产物，提交 ${{ github.sha }}。
             直接下载下方附件使用。
           files: release-assets/**
+          draft: false
+          make_latest: true
           fail_on_unmatched_files: true
